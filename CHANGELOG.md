@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   routing (marked xray sockets bypass the tunnel). Measured against Happ 4.8.1 on the same server:
   median 0.18 s vs 1.4 s per new HTTPS connection, no stalls; Happ's core burned 2–4 CPU cores idle.
   xray's marked sockets always use the main table (rule before any other VPN's policy rules).
+- Happ VPNs run in **Proxy mode** behind vpn-tray's own xray TUN (`vpn-tray-xray@happ`, `tunx-happ`):
+  Happ keeps the provider's subscription, serves a password-protected SOCKS port, and its cgroup is
+  routed around the TUN (nftables mark + masquerade, helper action `happ-bypass`). PROD provider VPN:
+  90/90 probes, median 0.25 s instead of ~1.3 s, Happ's core near 0 % CPU instead of 2–4 cores.
+  `VPN_TRAY_HAPP_MODE=tun` keeps Happ's own TUN.
+- Kill switch accepts packets with the VPN cores' mark `0x7674` (only root can set it).
 
 ### Fixed
 - Agent race: a tick that read the desired VPN before the user switched could tear down the newly

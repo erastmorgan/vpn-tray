@@ -18,6 +18,7 @@ sudo -n /usr/local/libexec/vpn-tray-helper killswitch-off >/dev/null 2>&1 \
   || "${SUDO[@]}" sh -c 'nft delete table inet vpntray 2>/dev/null; rm -f /etc/vpn-tray/killswitch.nft'
 "${SUDO[@]}" resolvconf -d vpntray.base -f 2>/dev/null
 "${SUDO[@]}" systemctl stop 'vpn-tray-xray@*.service' 2>/dev/null
+"${SUDO[@]}" nft delete table inet vpntray_bypass 2>/dev/null
 "${SUDO[@]}" systemctl disable vpn-tray-killswitch.service 2>/dev/null
 "${SUDO[@]}" rm -f /etc/systemd/system/vpn-tray-killswitch.service /etc/sudoers.d/vpn-tray \
   /etc/systemd/system/vpn-tray-xray@.service /usr/local/libexec/vpn-tray-helper /usr/local/libexec/vpn-tray-xray

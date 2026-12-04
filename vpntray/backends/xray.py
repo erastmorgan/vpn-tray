@@ -14,6 +14,7 @@ from ..core import (Backend, Profile, State, Status, helper, iface_counters, ifa
                     register, resolve, runtime_dir, split_hostport, unit_started_at)
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,10}$")
+RESERVED = {"happ"}       # vpn-tray-xray@happ is the Happ proxy chain (backends/happ.py)
 DEFAULT_DNS = ["1.1.1.1", "1.0.0.1"]
 PROTO = {"vless": "VLESS", "vmess": "VMess", "trojan": "Trojan", "shadowsocks": "Shadowsocks",
          "socks": "SOCKS", "http": "HTTP", "hysteria": "Hysteria"}
@@ -45,6 +46,8 @@ def import_config(name: str, text: str) -> str:
     from ..xraylink import to_config
     if not NAME_RE.match(name):
         raise ValueError("имя: 1–10 символов, латиница, цифры, - и _")
+    if name in RESERVED:
+        raise ValueError(f"имя «{name}» занято (служебная цепочка Happ)")
     cfg = to_config(text)
     return helper("xray-install", name, input=json.dumps(cfg)).strip()
 
@@ -58,7 +61,7 @@ class XrayBackend(Backend):
         res = []
         for line in helper("xray-list").splitlines():
             parts = line.split("\t")
-            if len(parts) < 7 or not NAME_RE.match(parts[0]):
+            if len(parts) < 7 or not NAME_RE.match(parts[0]) or parts[0] in RESERVED:
                 continue
             name, ep, proto, net, sec, pq, remarks = parts[:7]
             res.append(Profile(

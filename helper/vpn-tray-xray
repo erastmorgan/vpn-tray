@@ -9,12 +9,20 @@ Used by the vpn-tray-xray@NAME.service template and by vpn-tray-helper; never by
   routes-up NAME    address the TUN and route everything except xray's own (marked) sockets into it
   routes-down NAME  undo routes-up (ExecStopPost); safe to run twice
   list              NAME<TAB>HOST:PORT for every config (no secrets)
+  bypass-on UID     route the Happ of user UID (and its core) around our TUN (VPN "happ" only)
+  bypass-off
   install NAME      store the config read from stdin (validated, root-only 0600)
   remove NAME
 
 Routing is the wg-quick scheme: xray marks its sockets (sockopt.mark); unmarked traffic goes to a
 table whose default route is the TUN, while more specific routes of the main table (LAN, docker,
 the router) keep working thanks to `suppress_prefixlength 0`. No server IP routes are needed.
+
+The reserved VPN "happ" chains our TUN into Happ's local SOCKS inbound (Happ in Proxy mode keeps
+the provider's subscription to itself). In Proxy mode Happ runs its core as a child of the Happ app,
+and cannot be told to mark its sockets, so an nftables route chain marks every socket of Happ's
+cgroup instead — otherwise its connections to the provider's server would enter our TUN and loop
+back into Happ. The cgroup must hold Happ's processes only (its own systemd unit), or it is refused.
 """
 import json
 import os
@@ -30,7 +38,11 @@ MARK = 0x7674          # "vt"
 TABLE = 7674
 PREF_MARKED, PREF_SUPPRESS, PREF_TUN = 7672, 7673, 7674
 ADDR4, ADDR6 = "10.255.250.1/30", "fd76:7470::1/126"
+ADDR4_NET, ADDR6_NET = "10.255.250.0/30", "fd76:7470::/126"
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,10}$")     # "tunx-" + name must fit IFNAMSIZ (15)
+HAPP_NAME = "happ"
+HAPP_DIR = "/opt/happ/"
+BYPASS_TABLE = "vpntray_bypass"
 XRAY_CANDIDATES = ("/usr/bin/xray", "/usr/local/bin/xray", "/opt/happ/bin/core/xray")
 
 
@@ -129,6 +141,60 @@ def cmd_run(name):
     os.execv(xray_bin(), ["xray", "run", "-c", path])
 
 
+def happ_cgroup(uid):
+    """cgroup (relative to /sys/fs/cgroup) of user `uid`'s Happ, if it holds nothing but Happ."""
+    if not re.fullmatch(r"[0-9]{1,9}", uid or "") or uid == "0":
+        die(f"bad uid: {uid!r}")
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if open(f"/proc/{pid}/comm").read().strip() != "Happ" or str(os.stat(f"/proc/{pid}").st_uid) != uid:
+                continue
+            if not os.readlink(f"/proc/{pid}/exe").startswith(HAPP_DIR):
+                continue
+            cg = open(f"/proc/{pid}/cgroup").read().strip().partition("0::/")[2]
+        except OSError:
+            continue
+        if not cg.startswith(f"user.slice/user-{uid}.slice/") or not cg.endswith((".service", ".scope")):
+            die(f"Happ runs in {cg!r}, not in a unit of its own (use vpn-tray-happ.service)")
+        for p in open(f"/sys/fs/cgroup/{cg}/cgroup.procs").read().split():
+            try:
+                if not os.readlink(f"/proc/{p}/exe").startswith(HAPP_DIR):
+                    die(f"{cg} holds non-Happ processes")
+            except OSError:
+                pass        # exited meanwhile
+        return cg
+    die("Happ is not running")
+
+
+def cmd_bypass_on(uid):
+    cg = happ_cgroup(uid)
+    # the cgroup is resolved to its id when the rule is loaded: reload after Happ restarts
+    rules = (f"table inet {BYPASS_TABLE}\n"
+             f"delete table inet {BYPASS_TABLE}\n"
+             f"table inet {BYPASS_TABLE} {{\n"
+             f"  chain output {{\n"
+             f"    type route hook output priority mangle; policy accept;\n"
+             f"    socket cgroupv2 level {cg.count('/') + 1} \"{cg}\" meta mark set {hex(MARK)}\n"
+             f"  }}\n"
+             # the socket already picked our TUN's address (its route lookup saw no mark): the
+             # packet is rerouted to the LAN by the mark, so give it the LAN address
+             f"  chain postrouting {{\n"
+             f"    type nat hook postrouting priority srcnat; policy accept;\n"
+             f"    meta mark {hex(MARK)} ip saddr {ADDR4_NET} masquerade\n"
+             f"    meta mark {hex(MARK)} ip6 saddr {ADDR6_NET} masquerade\n"
+             f"  }}\n"
+             f"}}\n")
+    r = subprocess.run(["nft", "-f", "-"], input=rules, capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"nft: {r.stderr.strip()}")
+    print(f"bypass on {cg}")
+
+
+def cmd_bypass_off():
+    subprocess.run(["nft", "delete", "table", "inet", BYPASS_TABLE], capture_output=True)
+    print("bypass off")
+
+
 def cmd_routes_up(name):
     dev = iface_of(check_name(name))
     end = time.monotonic() + 15
@@ -162,6 +228,8 @@ def cmd_routes_down(name):
             while ip(fam, "rule", "del", "pref", str(pref), check=False).returncode == 0:
                 pass
         ip(fam, "route", "flush", "table", str(TABLE), check=False)
+    if name == HAPP_NAME:
+        cmd_bypass_off()
     print("down")
 
 
@@ -223,12 +291,14 @@ def cmd_remove(name):
 
 def main(argv):
     if not argv:
-        die("usage: run|routes-up|routes-down|install|remove NAME, or list")
+        die("usage: run|routes-up|routes-down|install|remove NAME, or list|bypass-off, or bypass-on UID")
     action, args = argv[0], argv[1:]
     table = {"run": cmd_run, "routes-up": cmd_routes_up, "routes-down": cmd_routes_down,
              "install": cmd_install, "remove": cmd_remove}
-    if action == "list" and not args:
-        return cmd_list()
+    if not args and action in ("list", "bypass-off"):
+        return {"list": cmd_list, "bypass-off": cmd_bypass_off}[action]()
+    if action == "bypass-on" and len(args) == 1:
+        return cmd_bypass_on(args[0])
     if action in table and len(args) == 1:
         return table[action](args[0])
     die(f"bad usage: {' '.join(argv)}")

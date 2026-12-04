@@ -32,6 +32,10 @@ Works with different VPN types at once and is easy to extend.
 * **Own xray, no Happ** — for servers you run yourself, vpn-tray starts the xray core directly with
   its own TUN (`xray:NAME`). In our tests: 0.18 s per new connection instead of 1.3–1.4 s through
   Happ, no stalls, and almost no CPU at idle.
+* **Happ without Happ's TUN** — provider subscriptions stay in Happ (encrypted, untouched), but Happ
+  runs in Proxy mode and vpn-tray's own xray TUN sends all traffic into Happ's local SOCKS port.
+  Same result as above for provider VPNs: ~0.25 s per new connection instead of ~1.3 s, no stalls,
+  and Happ's core no longer burns 2–4 CPU cores.
 * **One full-tunnel VPN at a time** — switching is *break-before-make* (the kill switch keeps the
   ~1 s gap leak-free); if the new VPN fails to come up, the previous one is restored.
 
@@ -144,6 +148,13 @@ journalctl --user -u vpn-tray-agent -f  # agent log
   server, so vpn-tray hands it over as a one-server subscription from 127.0.0.1 for the duration of
   the import. Use a JSON config for mKCP: Happ 4.8.1 turns mKCP share links into options its own
   xray core rejects (`unknown config id: header-dtls` / `mkcp-original`).
+  **Proxy mode** (default when `vpn-tray-xray` is installed; `VPN_TRAY_HAPP_MODE=tun` keeps Happ's
+  own TUN): vpn-tray switches Happ to Proxy (TUN and system proxy off, SOCKS on 127.0.0.1:10808 with
+  a random password stored in `~/.config/vpn-tray/happ-socks`, 0600), connects it, and starts
+  `vpn-tray-xray@happ` (TUN `tunx-happ`) whose only outbound is that SOCKS port. Happ's own cgroup
+  (its unit `vpn-tray-happ.service`) is routed around the TUN by an nftables mark (`inet
+  vpntray_bypass`, re-applied after every Happ restart); the helper refuses a cgroup that holds
+  anything but Happ's processes. `xray:happ` is reserved for this chain.
 * **New VPN type:** add `vpntray/backends/<name>.py` with a `Backend` subclass
   (`discover / connect / disconnect / status`) decorated with `@register`, import it in
   `vpntray/backends/__init__.py`, and allow any new root action in `helper/vpn-tray-helper`.
@@ -180,12 +191,13 @@ journalctl --user -u vpn-tray-agent -f  # agent log
 
 Kill-switch rules (output and forward): accept `lo`, VPN interfaces (`awg*`, `wg*`, `happ*`,
 `tun*`, `tap*`, `ppp*`, `tailscale*`), LAN subnets, VPN server IPs, DHCP, link-local/multicast,
-DNS from root only; everything else is rejected.
+DNS from root only, and sockets carrying the VPN cores' mark `0x7674` (set only by root: xray's
+`sockopt.mark`, or the Happ bypass); everything else is rejected.
 
 ## Tests
 
 ```bash
-make test   # 40 unit tests: manager, exclusivity, rollback, agent self-healing, kill switch logic, Happ snapshots, native xray …
+make test   # 53 unit tests: manager, exclusivity, rollback, agent self-healing, kill switch logic, Happ snapshots, native xray …
 make e2e    # LIVE: really switches VPNs, breaks things on purpose, then restores the initial state
 ```
 

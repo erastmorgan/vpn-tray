@@ -18,6 +18,15 @@ Happ, puts the snapshot in place and starts Happ again. New snapshots are made b
 `vpn-tray-cli happ-import NAME` (link on stdin): a cold start of Happ with the link on an empty
 state, then a graceful happ://close so Happ saves it. Without snapshots there is one profile,
 happ:default = whatever server is selected in Happ.
+
+Proxy mode (default when the native xray runner is installed). Happ's own TUN ("Xray TUN") makes
+its core burn 2–4 CPU cores and adds ~1.2 s to every new connection. So Happ runs in Proxy mode
+(TUN and system proxy off, SOCKS on 127.0.0.1:10808 behind a random password made here) and
+vpn-tray's own xray TUN (vpn-tray-xray@happ, iface tunx-happ) sends everything into that SOCKS
+port. Happ's core (a child of the Happ app in this mode, not of happd) still gets the provider's
+subscription and talks to its server; Happ's cgroup is routed around our TUN (helper happ-bypass,
+see helper/vpn-tray-xray), again after every Happ restart. VPN_TRAY_HAPP_MODE=tun keeps Happ's
+own TUN.
 """
 from __future__ import annotations
 
@@ -31,9 +40,12 @@ from pathlib import Path
 import re
 import tempfile
 
+import secrets
+import socket
+
 from .. import kwinhide
 from ..core import (CONFIG_DIR, Backend, Profile, State, Status, helper, iface_counters, iface_exists,
-                    iface_up_since, process_started_at, register, resolve, runtime_dir)
+                    iface_up_since, process_started_at, register, resolve, runtime_dir, unit_started_at)
 
 HAPP_BIN = os.environ.get("VPN_TRAY_HAPP_BIN", "/opt/happ/bin/Happ")
 HAPP_CONF = Path.home() / ".config" / "Happ.conf"
@@ -41,7 +53,14 @@ HAPP_SERVICE = "vpn-tray-happ.service"
 HAPP_DB = Path.home() / ".config" / "Happ" / "subs.db"
 HAPP_SUB_LOG = Path.home() / ".local" / "share" / "Happ" / "logs" / "subscription_log.txt"
 STATES_DIR = CONFIG_DIR / "happ"
-DEFAULT_IFACE = "happ-xray"
+DEFAULT_IFACE = "happ-xray"           # Happ's own TUN
+PROXY_NAME = "happ"                    # vpn-tray-xray@happ: our TUN in front of Happ's SOCKS
+PROXY_IFACE = "tunx-happ"
+PROXY_UNIT = "vpn-tray-xray@happ.service"
+XRAY_RUNNER = Path(os.environ.get("VPN_TRAY_XRAY_RUNNER", "/usr/local/libexec/vpn-tray-xray"))
+SOCKS_HOST, SOCKS_PORT = "127.0.0.1", 10808
+SOCKS_USER = "vpntray"
+SOCKS_FILE = CONFIG_DIR / "happ-socks"
 DEFAULT_DNS = ["1.1.1.1"]
 SELECTION_KEYS = ("lastServer", "lastServerGuid", "lastServerHost", "lastServerName", "lastServerPort",
                   "lastSubscription")
@@ -148,6 +167,100 @@ def _atomic_write(path: Path, data, mode: int = 0o644):
         f.write(data)
     os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def happ_mode() -> str:
+    """"proxy" (Happ = SOCKS, our TUN) or "tun" (Happ's own TUN)."""
+    forced = os.environ.get("VPN_TRAY_HAPP_MODE", "")
+    if forced in ("proxy", "tun"):
+        return forced
+    return "proxy" if XRAY_RUNNER.exists() else "tun"
+
+
+def socks_password() -> str:
+    """Random password for Happ's SOCKS inbound, kept 0600 next to our config (never logged)."""
+    try:
+        pw = SOCKS_FILE.read_text().strip()
+        if len(pw) >= 16:
+            return pw
+    except OSError:
+        pass
+    pw = secrets.token_hex(16)
+    _atomic_write(SOCKS_FILE, pw + "\n", 0o600)
+    return pw
+
+
+def mode_settings(mode: str) -> dict:
+    if mode == "proxy":
+        return {"AdvancedSettings\\tun": "false", "AdvancedSettings\\systemProxy": "false",
+                "ProxyAuth\\socksAuthMode": "manual", "ProxyAuth\\socksAuthUser": SOCKS_USER,
+                "ProxyAuth\\socksAuthPassword": socks_password()}
+    return {"AdvancedSettings\\tun": "true", "AdvancedSettings\\systemProxy": "false"}
+
+
+def conf_needs(want: dict) -> bool:
+    text = HAPP_CONF.read_text() if HAPP_CONF.exists() else ""
+    have = {k: v for k, _, v in (l.partition("=") for l in text.splitlines())}
+    return any(have.get(k) != v for k, v in want.items())
+
+
+def write_mode_settings(want: dict):
+    """Put `want` into [Preferences] of Happ.conf (Happ must not be running: it rewrites the file)."""
+    text = HAPP_CONF.read_text() if HAPP_CONF.exists() else ""
+    out, inserted = [], False
+    for l in text.splitlines():
+        if l.partition("=")[0] in want:
+            continue
+        out.append(l)
+        if l.strip() == "[Preferences]" and not inserted:
+            out.extend(f"{k}={v}" for k, v in want.items())
+            inserted = True
+    if not inserted:
+        out += ["", "[Preferences]", *(f"{k}={v}" for k, v in want.items())]
+    _atomic_write(HAPP_CONF, "\n".join(out) + "\n")
+
+
+def apply_mode(mode: str) -> bool:
+    """Switch Happ to `mode` (restarts Happ only if its settings differ). True if changed."""
+    want = mode_settings(mode)
+    if not conf_needs(want):
+        return False
+    stop_happ()
+    write_mode_settings(want)
+    return True
+
+
+def socks_listening(host: str = SOCKS_HOST, port: int = SOCKS_PORT) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def chain_config() -> dict:
+    """xray config for vpn-tray-xray@happ: everything into Happ's SOCKS (TCP and UDP)."""
+    return {
+        "remarks": "Happ (proxy chain)",
+        "outbounds": [{
+            "tag": "happ", "protocol": "socks",
+            "settings": {"servers": [{"address": SOCKS_HOST, "port": SOCKS_PORT,
+                                      "users": [{"user": SOCKS_USER, "pass": socks_password()}]}]},
+        }],
+    }
+
+
+def happ_cgroup_id() -> str:
+    """Identity of the running Happ's cgroup (a new one after each restart of Happ's unit)."""
+    pid = subprocess.run(["pgrep", "-o", "-x", "-u", str(os.getuid()), "Happ"],
+                         capture_output=True, text=True).stdout.strip()
+    if not pid:
+        return ""
+    try:
+        cg = Path(f"/proc/{pid}/cgroup").read_text().strip().partition("0::/")[2]
+        return f"{cg}:{os.stat(f'/sys/fs/cgroup/{cg}').st_ino}"
+    except OSError:
+        return ""
 
 
 def list_states() -> list:
@@ -268,7 +381,7 @@ def import_link(slug: str, link: str, log=print, title: str = "") -> dict:
         raise ValueError("ожидается ссылка Happ (happ://…, https://…), конфиг (vless://, vmess://, trojan://, "
                          "ss://…) или JSON-конфиг xray")
     single = is_json or link.startswith(CONFIG_PREFIXES)   # one server, nothing to download
-    if iface_exists(DEFAULT_IFACE):
+    if iface_exists(DEFAULT_IFACE) or iface_exists(PROXY_IFACE):
         raise RuntimeError("сначала отключи VPN через Happ — импорт перезапускает Happ")
     STATES_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not list_states() and read_happ_conf().get("lastServerGuid"):
@@ -365,18 +478,18 @@ class HappBackend(Backend):
         return Path(HAPP_BIN).exists()
 
     def discover(self):
+        mode = happ_mode()
+        base = {"iface": PROXY_IFACE if mode == "proxy" else DEFAULT_IFACE, "dns": DEFAULT_DNS, "mode": mode}
         states = list_states()
         if not states:   # single-server mode: whatever is selected in Happ
             server = read_happ_conf().get("lastServerName", "")
             return [Profile(id="happ:default", backend=self.key,
-                            name=f"Happ · {server}" if server else "Happ",
-                            params={"iface": DEFAULT_IFACE, "dns": DEFAULT_DNS})]
+                            name=f"Happ · {server}" if server else "Happ", params=dict(base))]
         out = []
         for slug in states:
             server = state_selection(slug).get("lastServerName", "")
             out.append(Profile(id=f"happ:{slug}", backend=self.key,
-                               name=f"Happ · {server or slug}",
-                               params={"iface": DEFAULT_IFACE, "dns": DEFAULT_DNS, "state": slug}))
+                               name=f"Happ · {server or slug}", params={**base, "state": slug}))
         return out
 
     def _is_active(self, p: Profile) -> bool:
@@ -417,17 +530,29 @@ class HappBackend(Backend):
             finally:
                 m.unlink(missing_ok=True)
 
+    def _wait_gone(self, iface: str, timeout: float = 20):
+        end = time.monotonic() + timeout
+        while iface_exists(iface) and time.monotonic() < end:
+            time.sleep(0.5)
+
     def connect(self, p: Profile):
+        proxy = p.params.get("mode") == "proxy"
         iface = p.params.get("iface", DEFAULT_IFACE)
+        if p.params.get("state") and not self._is_active(p) and (
+                iface_exists(DEFAULT_IFACE) or iface_exists(PROXY_IFACE)):
+            # another Happ VPN is up (only when connect bypasses the manager's exclusivity)
+            self._disconnect_all()
+        if iface_exists(DEFAULT_IFACE if proxy else PROXY_IFACE):
+            self._disconnect_all()          # the other mode is up (mode switched while connected)
+        apply_mode("proxy" if proxy else "tun")     # stops Happ if its settings must change
         if p.params.get("state"):
-            if iface_exists(iface) and not self._is_active(p):
-                # another Happ VPN is up (only when connect bypasses the manager's exclusivity)
-                self._deeplink("disconnect")
-                end = time.monotonic() + 20
-                while iface_exists(iface) and time.monotonic() < end:
-                    time.sleep(0.5)
             load_state(p.params["state"])
+        if proxy:
+            ensure_happ_running()
+            self._bypass()          # Happ's own traffic must already go around the TUN (and kill switch)
         self._deeplink("connect")
+        if proxy:
+            self._connect_chain()
         end = time.monotonic() + 40
         while not iface_exists(iface):
             if time.monotonic() > end:
@@ -437,17 +562,51 @@ class HappBackend(Backend):
             self._set_dns(p)
         kwinhide.suppress("Happ", 5, close_existing=True)   # Happ may re-show it once connected
 
+    def _connect_chain(self):
+        """Happ is connecting in Proxy mode: wait for its SOCKS port, then put our TUN in front."""
+        end = time.monotonic() + 40
+        while not socks_listening():
+            if time.monotonic() > end:
+                raise RuntimeError(f"Happ не открыл SOCKS {SOCKS_HOST}:{SOCKS_PORT}")
+            time.sleep(0.5)
+        if iface_exists(DEFAULT_IFACE):
+            raise RuntimeError("Happ поднял свой TUN, хотя должен работать в режиме Proxy")
+        helper("xray-install", PROXY_NAME, input=json.dumps(chain_config()))
+        helper("xray-up", PROXY_NAME)      # routes (ExecStartPost)
+
+    def _bypass(self):
+        helper("happ-bypass")
+        _atomic_write(runtime_dir() / "happ.cgroup", happ_cgroup_id() + "\n", 0o600)
+
+    def _disconnect_all(self):
+        """Tear down whichever Happ tunnel is up (ours and/or Happ's own)."""
+        if iface_exists(PROXY_IFACE) or (runtime_dir() / "happ.cgroup").exists():
+            try:
+                helper("xray-down", PROXY_NAME)     # also drops the bypass
+            finally:
+                (runtime_dir() / "happ.cgroup").unlink(missing_ok=True)
+        if happ_running() and (iface_exists(DEFAULT_IFACE) or socks_listening()):
+            self._deeplink("disconnect")
+            self._wait_gone(DEFAULT_IFACE)
+            kwinhide.suppress("Happ", 5, close_existing=True)
+
     def disconnect(self, p: Profile):
-        iface = p.params.get("iface", DEFAULT_IFACE)
         if not self._is_active(p):
             return          # its snapshot is not loaded, so it is not connected
-        if happ_running() and iface_exists(iface):
-            self._deeplink("disconnect")
-            end = time.monotonic() + 20
-            while iface_exists(iface) and time.monotonic() < end:
-                time.sleep(0.5)
-            kwinhide.suppress("Happ", 5, close_existing=True)
-        self._clear_dns(p)
+        try:
+            self._disconnect_all()
+        finally:
+            for iface in {p.params.get("iface", DEFAULT_IFACE), DEFAULT_IFACE, PROXY_IFACE}:
+                self._clear_dns(Profile(id=p.id, backend=p.backend, name=p.name, params={"iface": iface}))
+
+    def _keep_bypass(self):
+        """Happ was restarted (its unit's cgroup is new): re-mark its sockets."""
+        try:
+            cur = happ_cgroup_id()
+            if cur and (runtime_dir() / "happ.cgroup").read_text().strip() != cur:
+                self._bypass()
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass
 
     # -- status ------------------------------------------------------------
     def status(self, p: Profile) -> Status:
@@ -457,16 +616,22 @@ class HappBackend(Backend):
         host = conf.get("lastServerHost", "")
         port = conf.get("lastServerPort", "")
         st = Status(
-            protocol=p.params.get("user_protocol") or "Xray (Happ)",
+            protocol=p.params.get("user_protocol") or ("Xray (Happ → SOCKS → TUN vpn-tray)"
+                                                       if p.params.get("mode") == "proxy" else "Xray (Happ)"),
             server_host=host, server_port=int(port) if port.isdigit() else None,
             iface=iface, detail=conf.get("lastServerName", ""),
         )
         st.server_ip = resolve(host)
-        up = active and iface_exists(iface)
+        proxy = p.params.get("mode") == "proxy"
+        # in Proxy mode our TUN alone proves nothing: Happ must also be serving its SOCKS port
+        up = active and iface_exists(iface) and (not proxy or socks_listening())
         if up:
             st.state = State.CONNECTED
             st.rx_bytes, st.tx_bytes = iface_counters(iface)
-            st.since = iface_up_since(iface, lambda: process_started_at("/opt/happ/bin/core/xray"))
+            st.since = iface_up_since(iface, (lambda: unit_started_at(PROXY_UNIT)) if proxy else
+                                      (lambda: process_started_at("/opt/happ/bin/core/xray")))
+            if proxy:
+                self._keep_bypass()
         # reconcile DNS if Happ was toggled from its own window (only the loaded snapshot owns it)
         if not active:
             return st
