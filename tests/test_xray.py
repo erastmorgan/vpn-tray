@@ -177,3 +177,53 @@ class XrayBackendTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HappChainRootTest(unittest.TestCase):
+    """routes-up/down of the reserved VPN "happ" add/remove the cgroup bypass for Happ's core."""
+
+    def test_bypass_marks_happ_cgroup_and_routes_down_drops_it(self):
+        x = load_root_script()
+        calls = []
+
+        def fake_run(args, input=None, **kw):
+            calls.append((args, input))
+            # "ip rule del" succeeds until no rule is left: fail it so routes-down's loop ends
+            return mock.Mock(returncode=1 if "del" in args else 0, stdout="", stderr="")
+        cg = "user.slice/user-1000.slice/user@1000.service/app.slice/vpn-tray-happ.service"
+        with mock.patch.object(x.subprocess, "run", fake_run), mock.patch.object(x, "happ_cgroup", return_value=cg):
+            x.cmd_bypass_on("1000")
+        rules = calls[0][1]
+        self.assertIn(f'socket cgroupv2 level 5 "{cg}" meta mark set 0x7674', rules)
+        self.assertIn("type route hook output", rules)
+        self.assertIn("meta mark 0x7674 ip saddr 10.255.250.0/30 masquerade", rules)
+        calls.clear()
+        with mock.patch.object(x.subprocess, "run", fake_run):
+            x.cmd_routes_down("happ")
+        self.assertEqual(calls[-1][0], ["nft", "delete", "table", "inet", "vpntray_bypass"])
+
+    def test_bypass_refuses_root_and_bad_uid(self):
+        x = load_root_script()
+        for bad in ("0", "", "1000; rm", "-1"):
+            with self.assertRaises(SystemExit, msg=bad):
+                x.happ_cgroup(bad)
+
+    def test_other_names_get_no_bypass(self):
+        x = load_root_script()
+        calls = []
+        def fake_run(a, **k):
+            calls.append(a)
+            return mock.Mock(returncode=1 if "del" in a else 0, stdout="")
+        with mock.patch.object(x.subprocess, "run", fake_run), \
+                mock.patch.object(x.os.path, "exists", return_value=True):
+            x.cmd_routes_up("erast")
+            x.cmd_routes_down("erast")
+        self.assertFalse([a for a in calls if a[0] == "nft"])
+
+    def test_xray_backend_hides_the_happ_chain(self):
+        line = "happ\t127.0.0.1:10808\tsocks\ttcp\tnone\t0\tHapp (proxy chain)\nerast\th:1\tvless\tkcp\tnone\t1\tE\n"
+        with mock.patch.object(xb, "helper", return_value=line):
+            self.assertEqual([p.id for p in xb.XrayBackend().discover()], ["xray:erast"])
+        with self.assertRaises(ValueError):
+            xb.import_config("happ", '{"outbounds":[{"protocol":"freedom"}]}')
+

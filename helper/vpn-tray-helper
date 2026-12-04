@@ -106,6 +106,7 @@ case "$action" in
   chain output {
     type filter hook output priority filter; policy accept;
     oifname "lo" accept
+    meta mark 0x7674 accept   # sockets of the VPN cores (vpn-tray-xray, Happ in Proxy mode); needs root to set
     oifname { "awg*", "wg*", "happ*", "tun*", "tap*", "ppp*", "tailscale*" } accept
     ip daddr @lan4 accept
     ip daddr @servers4 accept
@@ -168,6 +169,12 @@ NFT
     valid_xray "$1"
     systemctl stop "vpn-tray-xray@$1.service" 2>/dev/null || true
     /usr/local/libexec/vpn-tray-xray remove "$1"
+    ;;
+  happ-bypass)
+    # route the calling user's Happ (Proxy mode) around our TUN; again after every Happ restart
+    [[ $# -eq 0 ]] || die "usage: happ-bypass"
+    [[ "${SUDO_UID:-}" =~ ^[1-9][0-9]{0,8}$ ]] || die "run through sudo by the desktop user"
+    /usr/local/libexec/vpn-tray-xray bypass-on "$SUDO_UID"
     ;;
   ping)
     echo ok
