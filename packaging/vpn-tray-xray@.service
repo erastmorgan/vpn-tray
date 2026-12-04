@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 erastmorgan
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=vpn-tray: xray VPN %i (own TUN tunx-%i)
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+ConditionPathExists=/etc/vpn-tray/xray/%i.json
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/vpn-tray-xray run %i
+ExecStartPost=/usr/local/libexec/vpn-tray-xray routes-up %i
+ExecStopPost=/usr/local/libexec/vpn-tray-xray routes-down %i
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65535
+# xray needs CAP_NET_ADMIN for the TUN and SO_MARK; nothing else of root
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/vpn-tray
+RuntimeDirectory=vpn-tray
+RuntimeDirectoryPreserve=yes
+PrivateTmp=yes

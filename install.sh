@@ -6,6 +6,8 @@
 #  root part (sudo, asked once):
 #    /usr/local/libexec/vpn-tray-helper      root helper — the only thing ever run via sudo
 #    /etc/sudoers.d/vpn-tray                 NOPASSWD for that helper only
+#    /usr/local/libexec/vpn-tray-xray        native xray VPNs (runtime config, TUN routing), used by
+#    vpn-tray-xray@.service (system)         the helper and the per-VPN unit; configs: /etc/vpn-tray/xray
 #    vpn-tray-killswitch.service (system)    restores the kill switch at boot, before the network
 #  user part:
 #    ~/.local/bin/vpn-tray{,-cli,-agent,-hide-window}
@@ -43,7 +45,9 @@ if ! "${SUDO[@]}" visudo -cf "$tmp" >/dev/null 2>&1; then
 fi
 "${SUDO[@]}" install -m 0440 -o root -g root "$tmp" /etc/sudoers.d/vpn-tray
 rm -f "$tmp"
-"${SUDO[@]}" install -m 0644 -o root -g root "$SRC/packaging/vpn-tray-killswitch.service" /etc/systemd/system/
+"${SUDO[@]}" install -D -m 0755 -o root -g root "$SRC/helper/vpn-tray-xray" /usr/local/libexec/vpn-tray-xray
+"${SUDO[@]}" install -m 0644 -o root -g root "$SRC/packaging/vpn-tray-killswitch.service" \
+  "$SRC/packaging/vpn-tray-xray@.service" /etc/systemd/system/
 "${SUDO[@]}" systemctl daemon-reload
 "${SUDO[@]}" systemctl enable vpn-tray-killswitch.service >/dev/null 2>&1
 

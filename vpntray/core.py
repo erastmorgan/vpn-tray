@@ -73,9 +73,10 @@ def run(cmd: List[str], timeout: float = 30, check: bool = True, env=None) -> su
     return p
 
 
-def helper(*args: str, timeout: float = 60) -> str:
-    """Run the root helper through sudo -n (never prompts)."""
-    p = subprocess.run(["sudo", "-n", HELPER, *args], capture_output=True, text=True, timeout=timeout)
+def helper(*args: str, timeout: float = 60, input: Optional[str] = None) -> str:
+    """Run the root helper through sudo -n (never prompts). Secrets go via `input` (stdin), never argv."""
+    p = subprocess.run(["sudo", "-n", HELPER, *args], capture_output=True, text=True, timeout=timeout,
+                       input=input)
     if p.returncode != 0:
         err = (p.stderr or p.stdout).strip()
         if "password is required" in err or "a terminal is required" in err:
