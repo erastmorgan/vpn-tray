@@ -21,6 +21,7 @@ happ:default = whatever server is selected in Happ.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -45,6 +46,8 @@ DEFAULT_DNS = ["1.1.1.1"]
 SELECTION_KEYS = ("lastServer", "lastServerGuid", "lastServerHost", "lastServerName", "lastServerPort",
                   "lastSubscription")
 _SEL_RE = re.compile(r"^(%s)=" % "|".join(SELECTION_KEYS))
+SUB_PREFIXES = ("happ://", "https://", "http://")
+CONFIG_PREFIXES = ("vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
@@ -204,7 +207,48 @@ def load_state(slug: str):
     ensure_happ_running()
 
 
-def import_link(slug: str, link: str, log=print) -> dict:
+class _LocalSubscription:
+    """One-shot HTTP server on 127.0.0.1 serving `link` as a base64 subscription at a random path."""
+
+    def __init__(self, link: str, title: str = ""):
+        import base64
+        import http.server
+        import secrets
+        import threading
+        is_json = link.startswith(("{", "["))
+        # a full xray JSON config is served as is (Happ uses it untouched); a share link as base64
+        body = link.encode() if is_json else base64.b64encode((link + "\n").encode())
+        token = secrets.token_urlsafe(16)
+        headers = {"Content-Type": "application/json" if is_json else "text/plain; charset=utf-8",
+                   "profile-update-interval": "8760"}
+        if title:
+            headers["profile-title"] = "base64:" + base64.b64encode(title.encode()).decode()
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.split("?")[0] != "/" + token:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):     # never log (the path is a secret)
+                pass
+
+        self._srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self._srv.server_address[1]}/{token}"
+        threading.Thread(target=self._srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self._srv.shutdown()
+        self._srv.server_close()
+
+
+def import_link(slug: str, link: str, log=print, title: str = "") -> dict:
     """Create snapshot `slug` from a Happ subscription link (happ://crypt…, https://…).
 
     Happ crashes when such a link arrives at an already running instance (4.7–4.8, links with a
@@ -213,8 +257,17 @@ def import_link(slug: str, link: str, log=print) -> dict:
     """
     if not SLUG_RE.match(slug):
         raise ValueError("имя: латиница в нижнем регистре, цифры, - и _ (до 32 символов)")
-    if not link.strip().startswith(("happ://", "https://", "http://")):
-        raise ValueError("ожидается ссылка подписки Happ (happ://… или https://…)")
+    link = link.strip()
+    is_json = link.startswith(("{", "["))
+    if is_json:
+        try:
+            json.loads(link)
+        except ValueError as e:
+            raise ValueError(f"JSON-конфиг xray не разбирается: {e}") from None
+    elif not link.startswith(SUB_PREFIXES + CONFIG_PREFIXES):
+        raise ValueError("ожидается ссылка Happ (happ://…, https://…), конфиг (vless://, vmess://, trojan://, "
+                         "ss://…) или JSON-конфиг xray")
+    single = is_json or link.startswith(CONFIG_PREFIXES)   # one server, nothing to download
     if iface_exists(DEFAULT_IFACE):
         raise RuntimeError("сначала отключи VPN через Happ — импорт перезапускает Happ")
     STATES_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -228,15 +281,22 @@ def import_link(slug: str, link: str, log=print) -> dict:
     conf_backup = HAPP_CONF.read_bytes() if HAPP_CONF.exists() else None
     db_backup = HAPP_DB.read_bytes() if HAPP_DB.exists() else None
     stop_happ()
+    local_sub, sub_url = None, None
     try:
         _write_conf_selection([])
         HAPP_DB.unlink(missing_ok=True)
         log_pos = HAPP_SUB_LOG.stat().st_size if HAPP_SUB_LOG.exists() else 0
         kwinhide.suppress("Happ", 60, close_existing=True)
         unit = f"vpntray-happ-import-{int(time.time())}"
+        if single:
+            # Happ adds a lone vless:// as a server but never selects it; a subscription's server it
+            # does select. So the config is served as a one-server subscription from loopback
+            # (allowed by the kill switch), for the duration of the import only.
+            local_sub = _LocalSubscription(link, title)
+            sub_url = "happ://add/" + local_sub.url
         # the link goes through argv of Happ only (as Happ requires), never through our logs
         subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
-                        *_session_env_for_unit(), HAPP_BIN, link.strip()],
+                        *_session_env_for_unit(), HAPP_BIN, sub_url or link],
                        capture_output=True, timeout=20, check=True)
         end, added = time.monotonic() + 45, False
         while time.monotonic() < end and not added:
@@ -253,11 +313,15 @@ def import_link(slug: str, link: str, log=print) -> dict:
         time.sleep(3)   # let it pick the server
         if not close_happ_gracefully():
             raise RuntimeError("Happ не сохранил состояние (happ://close не сработал)")
+        if not _conf_selection(HAPP_CONF.read_text()).get("lastServerGuid"):
+            raise RuntimeError("Happ не выбрал сервер из ссылки")
         _save_live_as(slug)
         sel = state_selection(slug)
         log(f"импортировано: {slug} → сервер «{sel.get('lastServerName', '?')}»")
         return sel
     finally:
+        if local_sub:
+            local_sub.close()
         stop_happ()
         if prev and (STATES_DIR / prev / "subs.db").is_file():
             _atomic_write(_active_file(), "\n", 0o600)     # force a real reload

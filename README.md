@@ -127,6 +127,11 @@ journalctl --user -u vpn-tray-agent -f  # agent log
   (`~/.config/vpn-tray/happ/NAME/`) and swaps it in when you switch (Happ restarts in the background,
   ~5 s). The first import also saves the server already selected in Happ as `happ:default`.
   Without any import, `happ:default` is simply whatever server is selected in Happ.
+  Besides subscriptions, `happ-import` takes a single `vless://` / `vmess://` / `trojan://` / `ss://`
+  link or a full xray JSON config (`--title` sets its name in Happ). Happ never selects a lone
+  server, so vpn-tray hands it over as a one-server subscription from 127.0.0.1 for the duration of
+  the import. Use a JSON config for mKCP: Happ 4.8.1 turns mKCP share links into options its own
+  xray core rejects (`unknown config id: header-dtls` / `mkcp-original`).
 * **New VPN type:** add `vpntray/backends/<name>.py` with a `Backend` subclass
   (`discover / connect / disconnect / status`) decorated with `@register`, import it in
   `vpntray/backends/__init__.py`, and allow any new root action in `helper/vpn-tray-helper`.
@@ -167,7 +172,7 @@ DNS from root only; everything else is rejected.
 ## Tests
 
 ```bash
-make test   # 25 unit tests: manager, exclusivity, rollback, agent self-healing, kill switch logic, Happ snapshots …
+make test   # 26 unit tests: manager, exclusivity, rollback, agent self-healing, kill switch logic, Happ snapshots …
 make e2e    # LIVE: really switches VPNs, breaks things on purpose, then restores the initial state
 ```
 

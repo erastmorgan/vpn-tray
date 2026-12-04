@@ -12,8 +12,9 @@
   vpn-tray-cli agent                   (agent heartbeat)
   vpn-tray-cli extip                   (external IP as seen from the internet)
   vpn-tray-cli popup                   (open the Plasma applet popup — bind it to a shortcut)
-  vpn-tray-cli happ-import NAME < link  (add a Happ subscription as its own VPN "happ:NAME";
-                                        the link is read from stdin so it never shows up in ps)
+  vpn-tray-cli happ-import NAME < link  (add a Happ subscription, a vless:// / vmess:// / trojan://
+                                        / ss:// link or a full xray JSON config as its own VPN
+                                        "happ:NAME"; read from stdin so it never shows up in ps)
 """
 from __future__ import annotations
 
@@ -61,6 +62,7 @@ def main(argv=None):
     hi = sub.add_parser("happ-import")
     hi.add_argument("name", help="short id: lowercase latin, digits, - and _")
     hi.add_argument("--file", help="read the link from this file instead of stdin")
+    hi.add_argument("--title", default="", help="subscription title shown in Happ (for vless:// etc.)")
     a = ap.parse_args(argv)
     if a.cmd == "popup":
         (runtime_dir() / "popup").touch()   # the applet polls for it and opens its popup
@@ -83,7 +85,7 @@ def main(argv=None):
         m = Manager()
         try:
             with m.lock:
-                happ.import_link(a.name, link)
+                happ.import_link(a.name, link, title=a.title)
             m.discover()
             print(f"готово: VPN happ:{a.name} — {m.get('happ:' + a.name).name}")
         except Exception as e:

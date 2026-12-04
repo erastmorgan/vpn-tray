@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.3.1] — 2026-12-04
+
+### Added
+- `happ-import` also takes a single `vless://` / `vmess://` / `trojan://` / `ss://` link or a full xray
+  JSON config (`--title NAME`). It is served to Happ as a one-server subscription from 127.0.0.1
+  during the import (Happ never selects a lone server; loopback works with the kill switch on).
+
+### Fixed
+- Unit tests could stop the real Happ and overwrite its `subs.db`; Happ tests are now fully isolated.
+
 ## [0.3.0] — 2026-11-18
 
 ### Added
