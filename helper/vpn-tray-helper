@@ -9,6 +9,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 die() { echo "vpn-tray-helper: $*" >&2; exit 2; }
 
 valid_iface() { [[ "$1" =~ ^[A-Za-z0-9_.-]{1,15}$ ]] || die "bad interface name: $1"; }
+valid_xray()  { [[ "$1" =~ ^[A-Za-z0-9_-]{1,10}$ ]] || die "bad xray name: $1"; }
 valid_ip()    { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ || "$1" =~ ^[0-9A-Fa-f:]{2,39}$ ]] || die "bad ip: $1"; }
 
 # kind -> systemd unit template / show tool / config dir
@@ -141,6 +142,32 @@ NFT
     else
       echo off
     fi
+    ;;
+  xray-list)
+    # NAME<TAB>HOST:PORT<TAB>protocol... for every native xray config (no secrets)
+    /usr/local/libexec/vpn-tray-xray list
+    ;;
+  xray-up|xray-down)
+    [[ $# -eq 1 ]] || die "usage: $action NAME"
+    valid_xray "$1"
+    if [[ $action == xray-up ]]; then
+      [[ -f "/etc/vpn-tray/xray/$1.json" ]] || die "no xray config $1"
+      systemctl start "vpn-tray-xray@$1.service"
+    else
+      systemctl stop "vpn-tray-xray@$1.service"
+    fi
+    ;;
+  xray-install)
+    # config JSON on stdin (never on the command line)
+    [[ $# -eq 1 ]] || die "usage: xray-install NAME < config.json"
+    valid_xray "$1"
+    /usr/local/libexec/vpn-tray-xray install "$1"
+    ;;
+  xray-remove)
+    [[ $# -eq 1 ]] || die "usage: xray-remove NAME"
+    valid_xray "$1"
+    systemctl stop "vpn-tray-xray@$1.service" 2>/dev/null || true
+    /usr/local/libexec/vpn-tray-xray remove "$1"
     ;;
   ping)
     echo ok

@@ -25,6 +25,7 @@ e2e:
 
 lint:
 	python3 -m py_compile vpntray/*.py vpntray/backends/*.py tests/*.py
+	python3 -c 'import ast,sys; ast.parse(open("helper/vpn-tray-xray").read())'
 	bash -n helper/vpn-tray-helper install.sh uninstall.sh
 	python3 -c 'import json; json.load(open("plasmoid/metadata.json"))'
 
