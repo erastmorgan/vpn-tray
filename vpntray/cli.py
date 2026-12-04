@@ -15,6 +15,10 @@
   vpn-tray-cli happ-import NAME < link  (add a Happ subscription, a vless:// / vmess:// / trojan://
                                         / ss:// link or a full xray JSON config as its own VPN
                                         "happ:NAME"; read from stdin so it never shows up in ps)
+  vpn-tray-cli xray-import NAME < cfg   (your own server: a vless:// link or xray JSON config, run by
+                                        vpn-tray's own xray without Happ as VPN "xray:NAME";
+                                        stored root-only in /etc/vpn-tray/xray/NAME.json)
+  vpn-tray-cli xray-remove NAME
 """
 from __future__ import annotations
 
@@ -63,6 +67,10 @@ def main(argv=None):
     hi.add_argument("name", help="short id: lowercase latin, digits, - and _")
     hi.add_argument("--file", help="read the link from this file instead of stdin")
     hi.add_argument("--title", default="", help="subscription title shown in Happ (for vless:// etc.)")
+    xi = sub.add_parser("xray-import")
+    xi.add_argument("name", help="short id: 1-10 latin letters, digits, - and _")
+    xi.add_argument("--file", help="read the link / JSON from this file instead of stdin")
+    sub.add_parser("xray-remove").add_argument("name")
     a = ap.parse_args(argv)
     if a.cmd == "popup":
         (runtime_dir() / "popup").touch()   # the applet polls for it and opens its popup
@@ -88,6 +96,27 @@ def main(argv=None):
                 happ.import_link(a.name, link, title=a.title)
             m.discover()
             print(f"готово: VPN happ:{a.name} — {m.get('happ:' + a.name).name}")
+        except Exception as e:
+            print(f"ошибка: {e}", file=sys.stderr)
+            return 1
+        return 0
+
+    if a.cmd in ("xray-import", "xray-remove"):
+        from .backends import xray
+        from .core import helper
+        m = Manager()
+        pid = f"xray:{a.name}"
+        try:
+            if a.cmd == "xray-import":
+                text = open(a.file).read() if a.file else sys.stdin.read()
+                print(xray.import_config(a.name, text))
+                m.discover()
+                print(f"готово: VPN {pid} — {m.get(pid).name}")
+            else:
+                if pid in m.store.profiles and m.status(pid).state == State.CONNECTED:
+                    m.disconnect(pid)
+                print(helper("xray-remove", a.name).strip())
+                m.discover()
         except Exception as e:
             print(f"ошибка: {e}", file=sys.stderr)
             return 1

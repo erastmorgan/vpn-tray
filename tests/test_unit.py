@@ -180,6 +180,15 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(self.ks["on"])
         self.assertEqual(self.ks["applied"], 2)
 
+    def test_stale_desired_is_not_restored(self):
+        # the tick read desired=A, then (while it checked A's status) the user switched to B:
+        # the agent must not tear B down to bring A back
+        self.m.connect("fake:b", timeout=2)
+        stale = dict(self.m.state.read(), desired="fake:a")
+        self.a.ensure_desired(stale)
+        self.assertEqual(self.fake.up, {"fake:b"})
+        self.assertNotIn(("up", "fake:a"), self.fake.calls)
+
     def test_probe_failures_trigger_reconnect(self):
         self.m.connect("fake:a", timeout=2)
         agent_mod.probe = lambda timeout=6: False
