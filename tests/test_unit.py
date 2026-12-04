@@ -197,9 +197,25 @@ class HappStatesTest(unittest.TestCase):
         from vpntray.backends import happ
         self.h = happ
         self.tmp = Path(tempfile.mkdtemp())
-        self._saved = (happ.HAPP_CONF, happ.STATES_DIR)
+        self._saved = (happ.HAPP_CONF, happ.STATES_DIR, happ.HAPP_DB)
         happ.HAPP_CONF = self.tmp / "Happ.conf"
         happ.STATES_DIR = self.tmp / "states"
+        happ.HAPP_DB = self.tmp / "subs.db"
+        self._saved_log = happ.HAPP_SUB_LOG
+        happ.HAPP_SUB_LOG = self.tmp / "subscription_log.txt"
+        self.addCleanup(setattr, happ, "HAPP_SUB_LOG", self._saved_log)
+        # never touch the real Happ: no process control, no systemd, no KWin from unit tests
+        from unittest import mock
+        self.calls = []
+        for name in ("stop_happ", "ensure_happ_running"):
+            p = mock.patch.object(happ, name, lambda *a, n=name, **k: self.calls.append(n))
+            p.start(); self.addCleanup(p.stop)
+        for target, attr in ((happ, "iface_exists"), (happ, "_session_env_for_unit")):
+            p = mock.patch.object(target, attr, return_value=[] if attr.startswith("_") else False)
+            p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(happ, "subprocess"); self.subprocess = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(happ.kwinhide, "suppress"); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(happ.time, "sleep"); p.start(); self.addCleanup(p.stop)
         happ.HAPP_CONF.write_text("[General]\nbld=1\n[Preferences]\nAdvancedSettings\\startMinimized=true\n"
                                   "lastServer=1\nlastServerGuid=g-alpha\nlastServerName=Alpha\n"
                                   "windowX=5\n[Vacancy]\nx=1\n")
@@ -211,7 +227,7 @@ class HappStatesTest(unittest.TestCase):
                                              f"lastServerHost={slug}.example\nlastServerPort=8390\n")
 
     def tearDown(self):
-        self.h.HAPP_CONF, self.h.STATES_DIR = self._saved
+        self.h.HAPP_CONF, self.h.STATES_DIR, self.h.HAPP_DB = self._saved
 
     def test_selection_rewrite_keeps_other_settings(self):
         self.h._write_conf_selection((self.h.STATES_DIR / "beta" / "selection.ini").read_text().splitlines())
@@ -250,7 +266,45 @@ class HappStatesTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.h.import_link("Bad Name", "happ://x")
         with self.assertRaises(ValueError):
-            self.h.import_link("ok", "vless://not-a-subscription")
+            self.h.import_link("ok", "ftp://not-a-link")
+        with self.assertRaises(ValueError):
+            self.h.import_link("ok", "{not json")
+        self.assertEqual(self.calls, [])
+        self.subprocess.run.assert_not_called()
+
+    def test_import_single_config_link(self):
+        # a lone vless:// is served to Happ as a one-server subscription from loopback
+        import base64
+        import urllib.request
+        from unittest import mock
+        h, seen = self.h, {}
+        link = "vless://uuid@203.0.113.9:8443?type=kcp#Gamma"
+
+        def fake_run(args, **kw):
+            url = args[-1].removeprefix("happ://add/")
+            seen["arg"], seen["url"] = args[-1], url
+            with urllib.request.urlopen(url, timeout=5) as r:
+                seen["body"] = base64.b64decode(r.read()).decode().strip()
+                seen["title"] = r.headers.get("profile-title")
+            h.HAPP_SUB_LOG.write_text("Subscription added successfully\n")
+            return mock.Mock(returncode=0)
+
+        def fake_close():
+            h._write_conf_selection(["lastServer=3", "lastServerGuid=g-gamma", "lastServerName=Gamma",
+                                     "lastServerHost=203.0.113.9", "lastServerPort=8443"])
+            h.HAPP_DB.write_bytes(b"db-gamma")
+            return True
+        self.subprocess.run.side_effect = fake_run
+        with mock.patch.object(h, "close_happ_gracefully", fake_close):
+            sel = h.import_link("gamma", link, title="Erast")
+        self.assertEqual(sel["lastServerName"], "Gamma")
+        self.assertTrue(seen["arg"].startswith("happ://add/http://127.0.0.1:"))
+        self.assertEqual(seen["body"], link)
+        self.assertEqual(base64.b64decode(seen["title"].split(":", 1)[1]).decode(), "Erast")
+        self.assertEqual((h.STATES_DIR / "gamma" / "subs.db").read_bytes(), b"db-gamma")
+        with self.assertRaises(OSError):            # the loopback server is gone after the import
+            urllib.request.urlopen(seen["url"], timeout=2)
+        self.assertEqual(h.HAPP_DB.read_bytes(), b"db-default")   # previous snapshot loaded back
 
 
 class HelpersTest(unittest.TestCase):
