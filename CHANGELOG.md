@@ -3,6 +3,27 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.4.0] — 2026-12-04
+
+### Added
+- Native xray backend `xray:NAME` for your own servers: `vpn-tray-cli xray-import NAME` (a `vless://`
+  link or an xray JSON config on stdin, stored root-only in `/etc/vpn-tray/xray/`), `xray-remove`.
+  `vpn-tray-xray@NAME.service` runs xray with its own TUN `tunx-NAME` and wg-quick style policy
+  routing (marked xray sockets bypass the tunnel). Measured against Happ 4.8.1 on the same server:
+  median 0.18 s vs 1.4 s per new HTTPS connection, no stalls; Happ's core burned 2–4 CPU cores idle.
+  xray's marked sockets always use the main table (rule before any other VPN's policy rules).
+- Happ VPNs run in **Proxy mode** behind vpn-tray's own xray TUN (`vpn-tray-xray@happ`, `tunx-happ`):
+  Happ keeps the provider's subscription, serves a password-protected SOCKS port, and its cgroup is
+  routed around the TUN (nftables mark + masquerade, helper action `happ-bypass`). PROD provider VPN:
+  90/90 probes, median 0.25 s instead of ~1.3 s, Happ's core near 0 % CPU instead of 2–4 cores.
+  `VPN_TRAY_HAPP_MODE=tun` keeps Happ's own TUN.
+- Kill switch accepts packets with the VPN cores' mark `0x7674` (only root can set it).
+
+### Fixed
+- Agent race: a tick that read the desired VPN before the user switched could tear down the newly
+  chosen VPN and bring the old one back (two tunnels fighting). The desired VPN is now re-checked
+  under the operation lock.
+
 ## [0.3.1] — 2026-12-04
 
 ### Added

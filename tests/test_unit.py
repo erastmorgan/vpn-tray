@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 erastmorgan
 # SPDX-License-Identifier: MIT
 """Unit tests (no root, no network): python3 -m unittest discover -s tests -p 'test_*.py'"""
+import json
 import os
 import tempfile
 import unittest
@@ -180,6 +181,15 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(self.ks["on"])
         self.assertEqual(self.ks["applied"], 2)
 
+    def test_stale_desired_is_not_restored(self):
+        # the tick read desired=A, then (while it checked A's status) the user switched to B:
+        # the agent must not tear B down to bring A back
+        self.m.connect("fake:b", timeout=2)
+        stale = dict(self.m.state.read(), desired="fake:a")
+        self.a.ensure_desired(stale)
+        self.assertEqual(self.fake.up, {"fake:b"})
+        self.assertNotIn(("up", "fake:a"), self.fake.calls)
+
     def test_probe_failures_trigger_reconnect(self):
         self.m.connect("fake:a", timeout=2)
         agent_mod.probe = lambda timeout=6: False
@@ -305,6 +315,88 @@ class HappStatesTest(unittest.TestCase):
         with self.assertRaises(OSError):            # the loopback server is gone after the import
             urllib.request.urlopen(seen["url"], timeout=2)
         self.assertEqual(h.HAPP_DB.read_bytes(), b"db-default")   # previous snapshot loaded back
+
+
+class HappProxyModeTest(HappStatesTest):
+    """Happ in Proxy mode + our TUN in front of its SOCKS port."""
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        self.h.SOCKS_FILE = self.tmp / "happ-socks"
+        self.helper_calls = []
+        self.ifaces = set()
+
+        def fake_helper(*args, input=None, **kw):
+            self.helper_calls.append((args, input))
+            if args[:2] == ("xray-up", "happ"):
+                self.ifaces.add("tunx-happ")
+            if args[:2] == ("xray-down", "happ"):
+                self.ifaces.discard("tunx-happ")
+            return ""
+        for attr, val in (("helper", fake_helper), ("iface_exists", lambda i: i in self.ifaces),
+                          ("socks_listening", lambda *a: True), ("happ_cgroup_id", lambda: "app.slice/h.service:1"),
+                          ("happ_running", lambda: True), ("_deeplink", None)):
+            if attr == "_deeplink":
+                p = mock.patch.object(self.h.HappBackend, "_deeplink", lambda s, a: self.calls.append(a))
+            else:
+                p = mock.patch.object(self.h, attr, val)
+            p.start(); self.addCleanup(p.stop)
+
+    def test_mode_settings_written_once_and_other_keys_kept(self):
+        want = self.h.mode_settings("proxy")
+        self.assertTrue(self.h.apply_mode("proxy"))
+        self.assertFalse(self.h.apply_mode("proxy"))          # second time: nothing to change
+        conf = read_happ_conf(self.h.HAPP_CONF)
+        self.assertEqual(conf["AdvancedSettings\\tun"], "false")
+        self.assertEqual(conf["AdvancedSettings\\systemProxy"], "false")
+        self.assertEqual(conf["ProxyAuth\\socksAuthMode"], "manual")
+        self.assertEqual(conf["ProxyAuth\\socksAuthPassword"], want["ProxyAuth\\socksAuthPassword"])
+        self.assertEqual(conf["lastServerGuid"], "g-alpha")
+        self.assertEqual(oct(self.h.SOCKS_FILE.stat().st_mode & 0o777), "0o600")
+        self.assertGreaterEqual(len(self.h.socks_password()), 32)
+        self.assertEqual(self.calls.count("stop_happ"), 1)    # Happ stopped before its file is rewritten
+
+    def test_connect_chains_tun_into_happ_socks(self):
+        b = self.h.HappBackend()
+        with mock_env(VPN_TRAY_HAPP_MODE="proxy"):
+            p = [x for x in b.discover() if x.id == "happ:default"][0]
+        self.assertEqual((p.params["mode"], p.params["iface"]), ("proxy", "tunx-happ"))
+        b.connect(p)
+        acts = [a[:2] for a, _ in self.helper_calls]
+        self.assertEqual(acts[:4], [("happ-bypass",), ("xray-install", "happ"), ("xray-up", "happ"),
+                                    ("dns-set", "tunx-happ")])
+        self.assertLess(self.calls.index("ensure_happ_running"), self.calls.index("connect"))
+        cfg = json.loads(self.helper_calls[1][1])
+        srv = cfg["outbounds"][0]["settings"]["servers"][0]
+        self.assertEqual((cfg["outbounds"][0]["protocol"], srv["address"], srv["port"]), ("socks", "127.0.0.1", 10808))
+        self.assertEqual(srv["users"][0]["pass"], self.h.socks_password())
+        self.assertIn("connect", self.calls)
+        self.assertEqual(b.status(p).state, State.CONNECTED)
+        b.disconnect(p)
+        acts = [a[:2] for a, _ in self.helper_calls]
+        self.assertIn(("xray-down", "happ"), acts)
+        self.assertIn(("dns-clear", "tunx-happ"), acts)
+        self.assertEqual(self.calls[-1], "disconnect")
+        self.assertEqual(b.status(p).state, State.DISCONNECTED)
+
+    def test_happ_restart_reapplies_bypass(self):
+        b = self.h.HappBackend()
+        with mock_env(VPN_TRAY_HAPP_MODE="proxy"):
+            p = [x for x in b.discover() if x.id == "happ:default"][0]
+        b.connect(p)
+        b.status(p)
+        bypasses = lambda: [a for a, _ in self.helper_calls].count(("happ-bypass",))
+        self.assertEqual(bypasses(), 1)
+        from unittest import mock
+        with mock.patch.object(self.h, "happ_cgroup_id", lambda: "app.slice/h.service:2"):
+            b.status(p)
+        self.assertEqual(bypasses(), 2)
+
+
+def mock_env(**kw):
+    from unittest import mock
+    return mock.patch.dict(os.environ, kw)
 
 
 class HelpersTest(unittest.TestCase):

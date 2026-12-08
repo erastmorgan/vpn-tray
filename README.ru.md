@@ -32,6 +32,13 @@
 
   Агент, Happ и запасная иконка трея — systemd user-сервисы с `Restart=always`, у агента
   ещё watchdog. Апплет Plasma переподключается к агенту сам.
+* **Свой xray, без Happ.** Для своих серверов vpn-tray запускает ядро xray сам, с его собственным
+  TUN (`xray:ИМЯ`). В наших замерах новое соединение открывается за 0,18 с вместо 1,3–1,4 с через Happ,
+  без зависаний и почти без нагрузки на CPU в простое.
+* **Happ без TUN от Happ.** Подписки провайдеров остаются в Happ (зашифрованными, их никто не
+  трогает), но Happ работает в режиме Proxy, а весь трафик в его локальный SOCKS-порт отправляет
+  собственный TUN vpn-tray на xray. Для провайдерских VPN результат тот же: ~0,25 с на новое
+  соединение вместо ~1,3 с, без зависаний, и ядро Happ больше не съедает 2–4 ядра CPU.
 * **Один full-tunnel VPN одновременно.** Переключение идёт по схеме «сначала погасить старый,
   потом поднять новый». Kill switch не даёт утечек в паузе около 1 с. Если новый VPN не поднялся,
   возвращается прежний.
@@ -120,6 +127,7 @@ vpn-tray-cli killswitch status|on|off
 vpn-tray-cli extip                      # внешний IP
 vpn-tray-cli popup                      # открыть панель апплета (повесь на глобальное сочетание клавиш)
 vpn-tray-cli happ-import work < link.txt # добавить подписку Happ как VPN «happ:work»
+vpn-tray-cli xray-import home < link.txt # свой сервер: ссылка vless:// или JSON xray → VPN «xray:home»
 vpn-tray-cli agent                      # heartbeat агента
 journalctl --user -u vpn-tray-agent -f  # лог агента
 ```
@@ -130,6 +138,14 @@ journalctl --user -u vpn-tray-agent -f  # лог агента
   `/etc/amnezia/amneziawg/`). VPN появится в течение 5 минут или сразу после
   *Подробнее… → Обновить список*.
 * **OpenVPN и другие:** `nmcli connection import type openvpn file client.ovpn`.
+* **Xray, свой сервер (для него — рекомендуемый способ):** `vpn-tray-cli xray-import ИМЯ < ссылка.txt`.
+  Принимает ссылку `vless://` или полный клиентский JSON-конфиг xray и сохраняет его в
+  `/etc/vpn-tray/xray/ИМЯ.json`, доступный только root (ИМЯ: 1–10 символов, латиница, цифры, `-`, `_`).
+  Дальше vpn-tray запускает его сам: `vpn-tray-xray@ИМЯ.service` стартует xray (системный пакет
+  `xray` или ядро из комплекта Happ) с TUN `tunx-ИМЯ`. Xray помечает свои сокеты, а весь остальной
+  трафик уходит в TUN через policy routing (как у wg-quick), поэтому LAN, Docker и роутер остаются
+  доступны. Собственные inbound'ы из конфига отбрасываются: это была бы открытая дверь в туннель.
+  Удалить: `vpn-tray-cli xray-remove ИМЯ`.
 * **Happ (Xray):** `vpn-tray-cli happ-import ИМЯ < ссылка.txt`. Каждая подписка становится отдельным
   VPN `happ:ИМЯ`. Ссылка читается из stdin, поэтому не видна в `ps` и истории shell.
   У Happ нет команды выбора сервера, поэтому vpn-tray хранит снимок состояния Happ для каждого VPN
@@ -141,6 +157,14 @@ journalctl --user -u vpn-tray-agent -f  # лог агента
   выбирает, поэтому на время импорта vpn-tray отдаёт его как подписку из одного сервера с 127.0.0.1.
   Для mKCP используй JSON-конфиг: Happ 4.8.1 превращает mKCP-ссылки в опции, которые его же ядро
   xray не понимает (`unknown config id: header-dtls` / `mkcp-original`).
+  **Режим Proxy** (включён по умолчанию, если установлен `vpn-tray-xray`; `VPN_TRAY_HAPP_MODE=tun`
+  оставляет TUN самого Happ). vpn-tray переводит Happ в режим Proxy: TUN и системный прокси
+  выключены, SOCKS на 127.0.0.1:10808 под случайным паролем из `~/.config/vpn-tray/happ-socks`
+  (0600). Затем подключает Happ и запускает `vpn-tray-xray@happ` (TUN `tunx-happ`), у которого
+  единственный выход — этот SOCKS-порт. Трафик самого Happ (cgroup его юнита `vpn-tray-happ.service`)
+  идёт мимо TUN по метке nftables (`inet vpntray_bypass`, ставится заново после каждого перезапуска
+  Happ). Если в cgroup есть что-то кроме процессов Happ, helper отказывается. Имя `xray:happ`
+  занято под эту цепочку.
 * **Новый тип VPN:**
   1. Создай `vpntray/backends/<имя>.py` с наследником `Backend`
      (`discover / connect / disconnect / status`) и декоратором `@register`.
@@ -167,24 +191,26 @@ journalctl --user -u vpn-tray-agent -f  # лог агента
  Апплет Plasma (QML) ──читает── $XDG_RUNTIME_DIR/vpn-tray/status.json ◄── vpn-tray-agent (user-сервис)
         │ действия                                                          │ держит VPN, проверяет,
         ▼                                                                   │ kill switch, статус
- vpn-tray-cli ──► Manager ──► бэкенды: wgquick │ happ │ nm ◄───────────────┘
+ vpn-tray-cli ──► Manager ──► бэкенды: wgquick │ happ │ xray │ nm ◄────────┘
                      │ sudo -n (NOPASSWD, один файл)
                      ▼
         /usr/local/libexec/vpn-tray-helper (root, whitelist действий)
-             ├─ systemctl start/stop awg-quick@ / wg-quick@
+             ├─ systemctl start/stop awg-quick@ / wg-quick@ / vpn-tray-xray@
+             │     └─ /usr/local/libexec/vpn-tray-xray: конфиг xray + TUN + policy routing
              ├─ nftables  table inet vpntray  → /etc/vpn-tray/killswitch.nft (+ юнит загрузки)
              └─ openresolv: DNS для туннелей
 ```
 
 Правила kill switch (цепочки output и forward):
 * разрешено: `lo`, VPN-интерфейсы (`awg*`, `wg*`, `happ*`, `tun*`, `tap*`, `ppp*`, `tailscale*`),
-  подсети LAN, IP VPN-серверов, DHCP, link-local и multicast, DNS только от root;
+  подсети LAN, IP VPN-серверов, DHCP, link-local и multicast, DNS только от root, сокеты с меткой
+  ядер VPN `0x7674` (её ставит только root: `sockopt.mark` у xray или обход для Happ);
 * всё остальное — reject.
 
 ## Тесты
 
 ```bash
-make test   # 26 юнит-тестов: менеджер, взаимоисключаемость, откат, самовосстановление агента, логика kill switch, снимки Happ…
+make test   # 53 юнит-теста: менеджер, взаимоисключаемость, откат, самовосстановление агента, логика kill switch, снимки Happ, свой xray…
 make e2e    # ЖИВОЙ: реально переключает VPN, специально ломает, потом возвращает исходное состояние
 ```
 
