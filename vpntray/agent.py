@@ -147,14 +147,14 @@ class Agent:
             if self.probe_fails >= PROBE_FAILS_TO_RECONNECT:
                 self._locked(lambda: (self.m.disconnect(pid, remember=False),
                                       self.m.connect(pid, remember=False, log=log)),
-                             f"туннель «{pid}» не пропускал трафик — переподключён")
+                             f"туннель «{pid}» не пропускал трафик — переподключён", pid=pid)
                 self.probe_fails = 0
             return
         if state in (State.CONNECTING, State.DISCONNECTING) or now < self.next_try:
             return
         log(f"desired {pid} is {state} — reconnecting")
         ok = self._locked(lambda: self.m.connect(pid, remember=False, log=log),
-                          f"«{pid}» переподключён автоматически")
+                          f"«{pid}» переподключён автоматически", pid=pid)
         if ok:
             self.backoff = BACKOFF_MIN
             self.next_probe = time.monotonic() + PROBE_EVERY
@@ -163,12 +163,18 @@ class Agent:
             log(f"retry in {self.backoff:.0f}s")
             self.backoff = min(self.backoff * 2, BACKOFF_MAX)
 
-    def _locked(self, fn, success_msg):
-        """Run fn under the op lock without waiting (user action in progress => skip). None = skipped."""
+    def _locked(self, fn, success_msg, pid: str = None):
+        """Run fn under the op lock without waiting (user action in progress => skip). None = skipped.
+
+        With `pid`, fn runs only if pid is still the desired VPN: the tick read the state before a
+        (possibly slow) status check, and the user may have switched VPNs meanwhile — acting on the
+        stale value would tear down the VPN they just chose and bring back the old one."""
         if not self.m.lock.acquire(timeout=0):
             return None
         try:
-            # re-check under the lock: the user may have changed their mind meanwhile
+            if pid is not None and self.m.state.read().get("desired") != pid:
+                log(f"{pid} is no longer the desired VPN — skipped")
+                return None
             fn()
             self.last = success_msg
             log(success_msg)

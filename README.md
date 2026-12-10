@@ -29,6 +29,9 @@ Works with different VPN types at once and is easy to extend.
   probes the tunnel every 20 s and rebuilds it after 3 failed probes, restores missing firewall rules.
   Agent, Happ and the fallback tray run as systemd user services with `Restart=always`
   (agent with a watchdog). The Plasma applet re-attaches automatically.
+* **Own xray, no Happ** — for servers you run yourself, vpn-tray starts the xray core directly with
+  its own TUN (`xray:NAME`). In our tests: 0.18 s per new connection instead of 1.3–1.4 s through
+  Happ, no stalls, and almost no CPU at idle.
 * **One full-tunnel VPN at a time** — switching is *break-before-make* (the kill switch keeps the
   ~1 s gap leak-free); if the new VPN fails to come up, the previous one is restored.
 
@@ -112,6 +115,7 @@ vpn-tray-cli killswitch status|on|off
 vpn-tray-cli extip                      # external IP
 vpn-tray-cli popup                      # open the applet popup (bind it to a global shortcut)
 vpn-tray-cli happ-import work < link.txt # add a Happ subscription as VPN "happ:work"
+vpn-tray-cli xray-import home < link.txt # own server: vless:// link or xray JSON → VPN "xray:home"
 vpn-tray-cli agent                      # agent heartbeat
 journalctl --user -u vpn-tray-agent -f  # agent log
 ```
@@ -121,6 +125,14 @@ journalctl --user -u vpn-tray-agent -f  # agent log
 * **WireGuard / AmneziaWG:** put `wgN.conf` into `/etc/wireguard/` (or `awgN.conf` into
   `/etc/amnezia/amneziawg/`) → it appears within 5 minutes (or *Details… → Refresh list*).
 * **OpenVPN etc.:** `nmcli connection import type openvpn file client.ovpn`.
+* **Xray, your own server (recommended for it):** `vpn-tray-cli xray-import NAME < link.txt` takes a
+  `vless://` link or a full xray JSON client config and stores it root-only in
+  `/etc/vpn-tray/xray/NAME.json` (NAME: 1–10 letters/digits/`-`/`_`). vpn-tray then runs it itself:
+  `vpn-tray-xray@NAME.service` starts xray (the system `xray` package, or the core bundled with
+  Happ) with a TUN `tunx-NAME`; xray marks its own sockets and everything else is routed into the
+  TUN by policy routing (the wg-quick scheme), so LAN, Docker and the router stay reachable.
+  Your config's own inbounds are dropped (they would be an open door into the tunnel).
+  Remove with `vpn-tray-cli xray-remove NAME`.
 * **Happ (Xray):** `vpn-tray-cli happ-import NAME < link.txt` — every subscription becomes its own
   VPN `happ:NAME`. The link is read from stdin (it never shows up in `ps` or shell history).
   Happ has no command to choose a server, so vpn-tray keeps a snapshot of Happ's state per VPN
@@ -156,11 +168,12 @@ journalctl --user -u vpn-tray-agent -f  # agent log
  Plasma applet (QML) ──reads── $XDG_RUNTIME_DIR/vpn-tray/status.json ◄── vpn-tray-agent (user service)
         │ actions                                                          │ keeps VPN up, probes,
         ▼                                                                  │ kill switch, status
- vpn-tray-cli ──► Manager ──► backends: wgquick │ happ │ nm ◄──────────────┘
+ vpn-tray-cli ──► Manager ──► backends: wgquick │ happ │ xray │ nm ◄───────┘
                      │ sudo -n (NOPASSWD, one file)
                      ▼
         /usr/local/libexec/vpn-tray-helper (root, action whitelist)
-             ├─ systemctl start/stop awg-quick@ / wg-quick@
+             ├─ systemctl start/stop awg-quick@ / wg-quick@ / vpn-tray-xray@
+             │     └─ /usr/local/libexec/vpn-tray-xray: xray config + TUN + policy routing
              ├─ nftables  table inet vpntray  → /etc/vpn-tray/killswitch.nft (+ boot unit)
              └─ openresolv DNS for tunnels
 ```
@@ -172,7 +185,7 @@ DNS from root only; everything else is rejected.
 ## Tests
 
 ```bash
-make test   # 26 unit tests: manager, exclusivity, rollback, agent self-healing, kill switch logic, Happ snapshots …
+make test   # 40 unit tests: manager, exclusivity, rollback, agent self-healing, kill switch logic, Happ snapshots, native xray …
 make e2e    # LIVE: really switches VPNs, breaks things on purpose, then restores the initial state
 ```
 
