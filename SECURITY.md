@@ -1,6 +1,6 @@
 # Security
 
-## Model
+## Linux
 
 * The tray, the applet, the CLI and the agent run as **your user**.
 * Exactly one file runs as root: `/usr/local/libexec/vpn-tray-helper`, installed root-owned and
@@ -13,6 +13,18 @@
   NetworkManager keeps its secrets.
 * The kill switch is an nftables table `inet vpntray`. It is fail-closed: if vpn-tray crashes,
   the rules stay in the kernel; at boot they are loaded before the network.
+
+## macOS
+
+* The Qt interface and profile manager run as your user. The installer places the Xray service,
+  tunnel launcher, validator and privileged helper in root-owned system locations.
+* Starting or stopping a tunnel requires macOS administrator authorization. The helper serializes
+  system changes and hands untrusted profile input to a separate validator. The validator accepts
+  fixed VLESS and mKCP fields and generates the TUN and logging configuration.
+* Imports contain VPN credentials. The app writes them to the local user profile store, with the
+  active configuration in a separate root-only file. Keep profile files and the profile store private.
+* The app registers temporary DNS settings for the tunnel. It stops a new tunnel when the startup
+  connection check fails. The Linux nftables kill switch and auto-reconnect agent are Linux features.
 
 ## Reporting a vulnerability
 

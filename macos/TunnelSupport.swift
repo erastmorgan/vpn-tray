@@ -79,8 +79,14 @@ private func publishDNS(parent: pid_t) -> Bool {
     guard SCDynamicStoreAddTemporaryValue(store, key as CFString, dns as CFDictionary) else {
         return false
     }
+    let ready = URL(fileURLWithPath: "/var/run/erast-vpn-dns-ready")
+    do {
+        try String(parent).write(to: ready, atomically: true, encoding: .utf8)
+    } catch {
+        return false
+    }
     withExtendedLifetime(store) {
-        while kill(parent, 0) == 0 { sleep(1) }
+        while getppid() == parent { sleep(1) }
     }
     return true
 }

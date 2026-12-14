@@ -12,6 +12,7 @@ label='io.github.erastmorgan.vpntray.tunnel'
 service="system/$label"
 plist="/Library/LaunchDaemons/$label.plist"
 active='/var/run/erast-vpn-active'
+ready='/var/run/erast-vpn-dns-ready'
 
 [[ "$EUID" == 0 && "$profile" =~ ^xray-macos:[0-9a-f-]{36}$ ]] || exit 1
 exec 9>/var/run/erast-vpn.lock
@@ -37,7 +38,7 @@ stop_tunnel() {
       return 1
     fi
   fi
-  /bin/rm -f "$active"
+  /bin/rm -f "$active" "$ready"
 }
 
 case "$action" in
@@ -66,11 +67,13 @@ case "$action" in
     if ! /bin/launchctl print "$service" >/dev/null 2>&1; then
       /bin/launchctl bootstrap system "$plist"
     fi
+    /bin/rm -f "$ready"
     printf '%s\n' "$profile" > "$active"
     chmod 644 "$active"
     if /bin/launchctl kickstart "$service"; then
       for ((attempt=0; attempt<40; attempt++)); do
-        if /sbin/route -n get 1.1.1.1 2>/dev/null | /usr/bin/grep -qE 'interface: utun89$'; then
+        if [[ -s "$ready" ]] &&
+           /sbin/route -n get 1.1.1.1 2>/dev/null | /usr/bin/grep -qE 'interface: utun89$'; then
           if /usr/bin/curl -4fsS --noproxy '*' --max-time 8 https://api.ipify.org >/dev/null 2>&1; then
             exit 0
           fi
