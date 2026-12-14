@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: MIT
 [Desktop Entry]
 Type=Application
-Name=VPN Tray
-Name[ru]=VPN в трее
+Name=Erast VPN
 Comment=VPN list, connect/disconnect, status and speed
 Comment[ru]=Список VPN, подключение, статус и скорость
 Exec=sh -c "systemctl --user start vpn-tray.service; sleep 1; exec @BIN@/vpn-tray --show"

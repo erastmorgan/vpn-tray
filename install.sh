@@ -11,8 +11,8 @@
 #    ~/.local/bin/vpn-tray{,-cli,-agent,-hide-window}
 #    vpn-tray-agent.service      auto-reconnect, kill switch, status for the UI (Restart=always, watchdog)
 #    vpn-tray-happ.service       Happ in the background (only if Happ is installed)
-#    Plasma 6: applet io.github.erastmorgan.vpntray in the system tray
-#    other desktops: vpn-tray.service (PyQt5 tray icon)
+#    vpn-tray.service          shared Linux/macOS tray interface
+#    --plasma-applet            optional native KDE Plasma 6 applet
 #
 # Options: --no-killswitch   install with the kill switch disabled
 set -euo pipefail
@@ -22,6 +22,11 @@ BIN="$HOME/.local/bin"
 APPLET_ID="io.github.erastmorgan.vpntray"
 SUDO=(sudo); [[ -n "${SUDO_ASKPASS:-}" ]] && SUDO=(sudo -A)  # non-interactive installs
 KILLSWITCH=1; [[ " $* " == *" --no-killswitch "* ]] && KILLSWITCH=0
+PLASMOID=0
+if [[ " $* " == *" --plasma-applet "* ]]; then
+  command -v kpackagetool6 >/dev/null || { echo "missing: kpackagetool6" >&2; exit 1; }
+  PLASMOID=1
+fi
 
 need() { command -v "$1" >/dev/null || { echo "missing: $1 ($2)" >&2; exit 1; }; }
 need python3 "python"
@@ -77,11 +82,6 @@ if [[ -x /opt/happ/bin/Happ ]]; then
   "$SRC/packaging/kwin-happ-rule.sh" add || true
 fi
 
-PLASMOID=0
-if command -v kpackagetool6 >/dev/null && [[ "${XDG_CURRENT_DESKTOP:-$(systemctl --user show-environment | sed -n 's/^XDG_CURRENT_DESKTOP=//p')}" == *KDE* ]]; then
-  PLASMOID=1
-fi
-
 if (( PLASMOID )); then
   echo "==> Plasma applet"
   if kpackagetool6 -t Plasma/Applet -s "$APPLET_ID" >/dev/null 2>&1; then
@@ -105,6 +105,9 @@ for (const p of panels()) for (const w of p.widgets('org.kde.plasma.systemtray')
   busctl --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s "$js" >/dev/null \
     || echo "   (could not add the applet automatically: System Tray settings → Entries → VPN)"
 else
+  if command -v kpackagetool6 >/dev/null && kpackagetool6 -t Plasma/Applet -s "$APPLET_ID" >/dev/null 2>&1; then
+    kpackagetool6 -t Plasma/Applet -r "$APPLET_ID" >/dev/null
+  fi
   UNITS+=(vpn-tray.service)
 fi
 

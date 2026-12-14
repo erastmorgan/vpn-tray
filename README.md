@@ -1,18 +1,21 @@
 # vpn-tray
 
-**VPN manager for the Linux system tray** — list VPNs, connect/disconnect, status, speed, traffic,
+**VPN manager for the Linux tray and macOS menu bar** — list VPNs, connect/disconnect, status, speed, traffic,
 protocol, server IP, rename; a **kill switch** (internet only through a VPN) and **self-healing**.
 Works with different VPN types at once and is easy to extend.
 
 [Русская версия](README.ru.md) · License: [MIT](LICENSE)
 
-* KDE Plasma 6: a native system-tray applet — the popup opens next to the icon, just like the stock
-  *Networks* applet, and follows the Plasma light/dark theme.
-* Other desktops: a PyQt5 tray icon + window (follows the KDE colour scheme if present).
-* No protocol is reinvented: vpn-tray drives existing clients.
+* Linux and macOS use the same Qt window, tray controls and profile manager. Available color schemes
+  include System, Light, Dark and imported KDE `.colors` files.
+* The Linux installer uses the shared tray interface by default. Use `--plasma-applet` for the
+  optional native KDE Plasma 6 applet.
+* On macOS, install the Apple Silicon or Intel package and use the shield in the menu bar.
+  See [macOS setup and builds](macos/README.md). The following Linux backends also remain available.
 
 | Backend | VPN types | Driven through |
 |---|---|---|
+| `xray-macos` | VLESS / mKCP with post-quantum VLESS encryption | bundled Xray TUN on macOS |
 | `wgquick` | AmneziaWG, WireGuard | `awg-quick@IF` / `wg-quick@IF` systemd units, configs in `/etc/amnezia/amneziawg/`, `/etc/wireguard/` |
 | `happ` | VLESS, VMess, Trojan, Shadowsocks, mKCP… (Xray) via the official **[Happ](https://happ.su)** client | Happ's official deeplinks `happ://connect` / `happ://disconnect`; Happ runs in the background, its window is kept hidden |
 | `nm` | OpenVPN, WireGuard, L2TP, PPTP, OpenConnect, strongSwan… | NetworkManager (`nmcli connection up/down`) |
@@ -32,7 +35,7 @@ Works with different VPN types at once and is easy to extend.
 * **One full-tunnel VPN at a time** — switching is *break-before-make* (the kill switch keeps the
   ~1 s gap leak-free); if the new VPN fails to come up, the previous one is restored.
 
-## Requirements
+## Linux requirements
 
 * Linux with systemd, `nftables`, `openresolv` (`resolvconf`), `sudo`, Python ≥ 3.9.
 * KDE Plasma 6 for the applet (`kpackagetool6`), or any tray supporting StatusNotifierItem /
@@ -53,7 +56,7 @@ Debian / Ubuntu:
 sudo apt install python3 python3-pyqt5 nftables openresolv wireguard-tools network-manager
 ```
 
-## Install
+## Install on Linux
 
 ```bash
 git clone https://github.com/erastmorgan/vpn-tray.git ~/Development/vpn-tray
@@ -74,14 +77,14 @@ make test        # optional: unit tests
 | Happ in the background (if Happ is installed) | `~/.config/systemd/user/vpn-tray-happ.service` |
 | KWin rule: Happ's window never steals focus (keeps the popup open) | `~/.config/kwinrulesrc` → `[vpn-tray-happ]` |
 | Plasma 6 applet, added to the system tray | `~/.local/share/plasma/plasmoids/io.github.erastmorgan.vpntray` |
-| fallback tray icon (non-Plasma desktops) | `~/.config/systemd/user/vpn-tray.service` |
+| shared Qt tray icon | `~/.config/systemd/user/vpn-tray.service` |
 
 Options: `./install.sh --no-killswitch` installs with the kill switch off.
 The code is run from the cloned directory — keep it (or re-run `install.sh` after moving it).
 
 **Uninstall:** `./uninstall.sh` (turns the kill switch off first; VPN configs and Happ are untouched).
 
-## Build / packaging
+## Linux build / packaging
 
 There is nothing to compile (Python + QML). Packaging targets:
 
@@ -94,9 +97,9 @@ make dist        # dist/vpn-tray-<ver>.tar.gz source release (git archive)
 
 ## Usage
 
-* **Click** the shield in the tray → popup. *Connect* / *Disconnect* per VPN; the arrow expands
-  details; *⋯ → Rename…*; *Kill switch* switch in the header; *Details…* opens the table window.
-* **Right-click** the icon → kill switch, details.
+* Click the shield in the Linux tray or macOS menu bar, then select a profile to connect or disconnect.
+* Select **Open VPN window** for the shared details view. The optional KDE applet has its own adjacent popup.
+* Change the appearance with **Color scheme**. KDE `.colors` files can be imported on either OS.
 * A VPN connected from vpn-tray becomes the one the agent keeps alive; disconnecting it means
   "stay without VPN" — with the kill switch on, the internet is then off by design.
 

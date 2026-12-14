@@ -3,8 +3,10 @@
 """Unit tests (no root, no network): python3 -m unittest discover -s tests -p 'test_*.py'"""
 import os
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["VPN_TRAY_CONFIG_DIR"] = tempfile.mkdtemp()
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp()
@@ -332,9 +334,9 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(human_bytes(1536), "1.5 КБ")
 
     def test_connected_subnets_skips_vpn_ifaces(self):
-        nets = core.connected_subnets()
-        self.assertTrue(nets)
-        self.assertTrue(all("/" in n for n in nets))
+        output = "2: eth0 inet 192.0.2.15/24 scope global\n3: tun0 inet 198.51.100.15/24 scope global"
+        with patch("vpntray.core.subprocess.run", return_value=SimpleNamespace(stdout=output)):
+            self.assertEqual(core.connected_subnets(), ["192.0.2.0/24"])
 
     def test_resolve_ip_passthrough(self):
         self.assertEqual(core.resolve("1.2.3.4"), "1.2.3.4")

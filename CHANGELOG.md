@@ -3,6 +3,21 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.5.2]
+
+- Hide the macOS Dock icon when the window closes and show it when the window reopens.
+
+## [0.5.1]
+
+- Show Erast VPN in the macOS Dock with a shield and VPN app icon.
+- Let a local administrator opt in to passwordless connect and disconnect for one macOS account.
+
+## [0.5.0]
+
+- Added the Erast VPN macOS menu bar client and VLESS / mKCP profile import.
+- Shared the Qt interface, profile management and color schemes with Linux.
+- Added Linux packaging and macOS Apple Silicon and Intel build jobs.
+
 ## [0.3.1] — 2026-12-04
 
 ### Added
