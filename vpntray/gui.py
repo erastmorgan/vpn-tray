@@ -8,6 +8,7 @@ import sys
 import time
 import traceback
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from typing import Dict
 
@@ -284,7 +285,7 @@ class Window(QWidget):
 
 
 class TrayApp(QObject):
-    def __init__(self, qapp: QApplication, with_tray: bool = True):
+    def __init__(self, qapp: QApplication, with_tray: bool = True, listen: bool = True):
         super().__init__()
         self.qapp = qapp
         self.theme = ThemeFollower(qapp)
@@ -321,10 +322,11 @@ class TrayApp(QObject):
             )
             self.sni_watch.serviceRegistered.connect(self._reregister)
         # "show window" requests from a second launch
-        QLocalServer.removeServer(SOCKET_NAME)
-        self.server = QLocalServer(self)
-        self.server.newConnection.connect(self._show_request)
-        self.server.listen(SOCKET_NAME)
+        if listen:
+            QLocalServer.removeServer(SOCKET_NAME)
+            self.server = QLocalServer(self)
+            self.server.newConnection.connect(self._show_request)
+            self.server.listen(SOCKET_NAME)
 
     # -- plumbing ----------------------------------------------------------
     def _run(self, fn, cb=None, *args):
@@ -448,10 +450,16 @@ class TrayApp(QObject):
         self.menu.clear()
         self.menu.addAction(tr("Открыть окно VPN"), self.show_window)
         self.menu.addSeparator()
+        name_counts = Counter(profile.name for profile in profiles)
+        ordinals = Counter()
         for p in profiles:
             st = statuses[p.id]
+            ordinals[p.name] += 1
+            name = p.name if name_counts[p.name] == 1 else f"{p.name} ({ordinals[p.name]})"
             a = QAction(shield_icon(COLORS.get(st.state, COLORS[State.ERROR]), 32),
-                        f"{p.name} — {tr(STATE_RU[st.state])}", self.menu)
+                        f"{name} — {tr(STATE_RU[st.state])}", self.menu)
+            if st.server_host:
+                a.setToolTip(f"{st.server_host}:{st.server_port}" if st.server_port else st.server_host)
             a.setCheckable(True)
             a.setChecked(st.state == State.CONNECTED or st.can_disconnect)
             a.setEnabled(not self.busy and (st.state in (State.CONNECTED, State.DISCONNECTED, State.ERROR) or st.can_disconnect))
@@ -604,7 +612,7 @@ def main():
     qapp.setApplicationName(APP_NAME)
     qapp.setDesktopFileName("vpn-tray")
     if "--self-test" in sys.argv:
-        app = TrayApp(qapp, with_tray=True)
+        app = TrayApp(qapp, with_tray=True, listen=False)
         app.show_window()
         app._update_tray([], {})
         assert app.menu.actions()[0].text() == tr("Открыть окно VPN")

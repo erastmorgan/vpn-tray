@@ -103,9 +103,12 @@ class ThemeFollower(QObject):
         self.settings = QtCore.QSettings("erastmorgan", "vpn-tray")
         self.directory = CONFIG_DIR / "themes"
         self.mode = self.settings.value("theme", "auto", type=str)
+        self.native_palette = QPalette(app.palette())
+        self._applying = False
         app.setStyle("Fusion")
         self.watch = QFileSystemWatcher(self)
         if not MACOS:
+            app.paletteChanged.connect(self._native_palette_changed)
             if KDEGLOBALS.parent.exists():
                 self.watch.addPath(str(KDEGLOBALS.parent))
             self.watch.fileChanged.connect(self.apply)
@@ -113,6 +116,12 @@ class ThemeFollower(QObject):
         else:
             app.styleHints().colorSchemeChanged.connect(self.apply)
         self.apply()
+
+    def _native_palette_changed(self, palette):
+        if not self._applying:
+            self.native_palette = QPalette(palette)
+            if self.mode == "auto" and not KDEGLOBALS.exists():
+                QtCore.QTimer.singleShot(0, self.apply)
 
     def apply(self, *_):
         if not MACOS and KDEGLOBALS.exists() and str(KDEGLOBALS) not in self.watch.files():
@@ -130,9 +139,12 @@ class ThemeFollower(QObject):
         elif KDEGLOBALS.exists():
             palette = kde_palette()
         else:
-            dark = is_dark(self.app.style().standardPalette())
-            palette = kde_palette(None, DARK if dark else DEFAULTS)
-        self.app.setPalette(palette)
+            palette = self.native_palette
+        self._applying = True
+        try:
+            self.app.setPalette(palette)
+        finally:
+            self._applying = False
         if self.on_change:
             self.on_change(is_dark(palette))
 

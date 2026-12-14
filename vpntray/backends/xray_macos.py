@@ -117,6 +117,21 @@ def privileged(action, *args):
         raise RuntimeError(detail)
 
 
+def interface_bytes():
+    counters = subprocess.run(["/usr/sbin/netstat", "-I", INTERFACE, "-b", "-n"],
+                              capture_output=True, text=True, timeout=3).stdout.splitlines()
+    if len(counters) < 2:
+        return 0, 0
+    fields, values = counters[0].split(), counters[1].split()
+    try:
+        # The link-layer row has two address columns, although its address may be empty.
+        tail = fields[fields.index("Ipkts"):]
+        data = dict(zip(tail, values[-len(tail):]))
+        return int(data["Ibytes"]), int(data["Obytes"])
+    except (KeyError, ValueError):
+        return 0, 0
+
+
 def migrate_previous_profile(manager):
     old = Path.home() / "Library" / "Application Support" / "BackendGroup VPN" / "macos-client.json"
     if old.is_file():
@@ -141,8 +156,10 @@ class XrayMac(Backend):
         detail = ""
         try:
             active = ACTIVE.read_text().strip() == profile.id
+            since = ACTIVE.stat().st_mtime if active else None
         except FileNotFoundError:
             active = False
+            since = None
         if active:
             job = subprocess.run(["/bin/launchctl", "print", SERVICE], capture_output=True,
                                  text=True, timeout=3)
@@ -154,10 +171,11 @@ class XrayMac(Backend):
                 state = State.CONNECTED if routed else State.ERROR
                 if not routed:
                     detail = tr("Системный маршрут недоступен.")
+        rx, tx = interface_bytes() if state == State.CONNECTED else (0, 0)
         return Status(state, profile.params.get("user_protocol") or PROTOCOL,
                       server_host=settings["address"], server_port=settings["port"],
                       iface=INTERFACE if state == State.CONNECTED else "",
-                      detail=detail, can_disconnect=running)
+                      detail=detail, can_disconnect=running, since=since, rx_bytes=rx, tx_bytes=tx)
 
     def connect(self, profile):
         outbound = parse_outbound(json.dumps(profile.params["outbound"]))
