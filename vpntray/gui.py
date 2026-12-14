@@ -14,7 +14,7 @@ from typing import Dict
 from . import backends  # noqa: F401
 from .localization import set_language, tr
 from .qt import MACOS, QAction, QtCore, QtGui, QtNetwork, QtWidgets, Signal, Slot
-from .theme import ThemeFollower
+from .theme import ThemeFollower, is_dark
 from .core import (BACKENDS, STATE_RU, Manager, SingleInstance, State, Status, human_bytes,
                    human_duration, human_rate, runtime_dir)
 
@@ -25,8 +25,8 @@ QObject, QRunnable, Qt = QtCore.QObject, QtCore.QRunnable, QtCore.Qt
 QThreadPool, QTimer = QtCore.QThreadPool, QtCore.QTimer
 QLocalServer, QLocalSocket = QtNetwork.QLocalServer, QtNetwork.QLocalSocket
 QBrush, QColor, QIcon = QtGui.QBrush, QtGui.QColor, QtGui.QIcon
-QPainter, QPainterPath, QPen, QPixmap = (
-    QtGui.QPainter, QtGui.QPainterPath, QtGui.QPen, QtGui.QPixmap,
+QPainter, QPainterPath, QPen, QPixmap, QCursor = (
+    QtGui.QPainter, QtGui.QPainterPath, QtGui.QPen, QtGui.QPixmap, QtGui.QCursor,
 )
 (
     QAbstractItemView, QApplication, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
@@ -234,7 +234,8 @@ class Window(QWidget):
             (tr("интернет только через VPN") if ks_on else tr("внимание: без VPN трафик идёт напрямую"))
             + (tr(" · держу подключённым: «{name}»", name=desired_name) if desired_name else tr(" · авто-переподключение: нет")))
         self.agent_label.setText(agent_text)
-        self.agent_label.setStyleSheet("" if agent_ok else "color: #d03b3b; font-weight: bold;")
+        warning = "#ff9b9d" if is_dark(self.palette()) else "#a21d20"
+        self.agent_label.setStyleSheet("" if agent_ok else f"color: {warning}; font-weight: bold;")
 
     def refresh(self, profiles, statuses: Dict[str, Status]):
         sel = self.selected()
@@ -308,7 +309,8 @@ class TrayApp(QObject):
         self.tray = QSystemTrayIcon(shield_icon(COLORS[State.DISCONNECTED]))
         self.tray.setToolTip(APP_NAME)
         self.tray.setContextMenu(self.menu)
-        self.tray.activated.connect(self._activated)
+        if not MACOS:
+            self.tray.activated.connect(self._activated)
         self.tray.show()
 
         # Plasma's tray (StatusNotifierWatcher) restarted => register the icon again
@@ -365,11 +367,10 @@ class TrayApp(QObject):
         self.poll()
 
     def _activated(self, reason):
-        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
-            if self.win.isVisible():
-                self.win.hide()
-            else:
-                self.show_window()
+        if reason == QSystemTrayIcon.Trigger:
+            self.menu.popup(QCursor.pos())
+        elif reason == QSystemTrayIcon.DoubleClick:
+            self.show_window()
 
     def say(self, text: str, error=False):
         self.win.msg.setText(text)
@@ -453,7 +454,7 @@ class TrayApp(QObject):
                         f"{p.name} — {tr(STATE_RU[st.state])}", self.menu)
             a.setCheckable(True)
             a.setChecked(st.state == State.CONNECTED or st.can_disconnect)
-            a.setEnabled(not self.busy and (st.state in (State.CONNECTED, State.DISCONNECTED) or st.can_disconnect))
+            a.setEnabled(not self.busy and (st.state in (State.CONNECTED, State.DISCONNECTED, State.ERROR) or st.can_disconnect))
             a.triggered.connect(lambda _c, pid=p.id: self.toggle_vpn(pid))
             self.menu.addAction(a)
         self.menu.addSeparator()

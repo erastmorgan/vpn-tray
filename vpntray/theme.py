@@ -28,7 +28,7 @@ DEFAULTS = {
     "View": {"BackgroundNormal": "255,255,255", "BackgroundAlternate": "247,247,247", "ForegroundNormal": "35,38,41",
              "ForegroundLink": "41,128,185"},
     "Button": {"BackgroundNormal": "252,252,252", "ForegroundNormal": "35,38,41"},
-    "Selection": {"BackgroundNormal": "61,174,233", "ForegroundNormal": "255,255,255"},
+    "Selection": {"BackgroundNormal": "61,174,233", "ForegroundNormal": "20,24,28"},
     "Tooltip": {"BackgroundNormal": "247,247,247", "ForegroundNormal": "35,38,41"},
 }
 
@@ -38,7 +38,7 @@ DARK = {
     "View": {"BackgroundNormal": "35,38,41", "BackgroundAlternate": "42,46,50", "ForegroundNormal": "239,240,241",
              "ForegroundLink": "94,189,239"},
     "Button": {"BackgroundNormal": "59,64,69", "ForegroundNormal": "239,240,241"},
-    "Selection": {"BackgroundNormal": "61,139,203", "ForegroundNormal": "255,255,255"},
+    "Selection": {"BackgroundNormal": "36,102,141", "ForegroundNormal": "255,255,255"},
     "Tooltip": {"BackgroundNormal": "49,54,59", "ForegroundNormal": "239,240,241"},
 }
 

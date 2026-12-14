@@ -97,9 +97,9 @@ make dist        # dist/vpn-tray-<ver>.tar.gz source release (git archive)
 
 ## Usage
 
-* **Click** the shield in the tray → popup. *Connect* / *Disconnect* per VPN; the arrow expands
-  details; *⋯ → Rename…*; *Kill switch* switch in the header; *Details…* opens the table window.
-* **Right-click** the icon → kill switch, details.
+* Click the shield in the Linux tray or macOS menu bar, then select a profile to connect or disconnect.
+* Select **Open VPN window** for the shared details view. The optional KDE applet has its own adjacent popup.
+* Change the appearance with **Color scheme**. KDE `.colors` files can be imported on either OS.
 * A VPN connected from vpn-tray becomes the one the agent keeps alive; disconnecting it means
   "stay without VPN" — with the kill switch on, the internet is then off by design.
 

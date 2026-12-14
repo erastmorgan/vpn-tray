@@ -530,7 +530,7 @@ class Manager:
                 try:
                     b.connect(p)
                     if not self._wait(pid, State.CONNECTED, timeout):
-                        raise RuntimeError(f"«{p.name}» не подключился за {int(timeout)} с")
+                        raise RuntimeError(tr("«{name}» не подключился за {seconds} с", name=p.name, seconds=int(timeout)))
                 except Exception:
                     for oid in previous:
                         log(f"возвращаю «{self.get(oid).name}»")
@@ -554,7 +554,7 @@ class Manager:
             try:
                 BACKENDS[p.backend].disconnect(p)
                 if not self._wait(pid, State.DISCONNECTED, timeout):
-                    raise RuntimeError(f"«{p.name}» не отключился за {int(timeout)} с")
+                    raise RuntimeError(tr("«{name}» не отключился за {seconds} с", name=p.name, seconds=int(timeout)))
             finally:
                 self._set_pending(pid, None)
 
@@ -629,13 +629,13 @@ class SingleInstance:
 
 
 def human_rate(bps: float) -> str:
-    return human_bytes(bps) + "/с"
+    return human_bytes(bps) + tr("/с")
 
 
 def human_bytes(n: float) -> str:
     for unit in ("Б", "КБ", "МБ", "ГБ", "ТБ"):
         if abs(n) < 1024 or unit == "ТБ":
-            return f"{n:.0f} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+            return f"{n:.0f} {tr(unit)}" if unit == "Б" else f"{n:.1f} {tr(unit)}"
         n /= 1024
     return f"{n:.1f} ТБ"
 
