@@ -19,7 +19,9 @@ from .theme import ThemeFollower, is_dark
 from .core import (BACKENDS, STATE_RU, Manager, SingleInstance, State, Status, human_bytes,
                    human_duration, human_rate, runtime_dir)
 
-if not MACOS:
+if MACOS:
+    from .macos_dock import dock_is_visible, set_dock_visible
+else:
     from PyQt5.QtDBus import QDBusConnection, QDBusServiceWatcher
 
 QObject, QRunnable, Qt = QtCore.QObject, QtCore.QRunnable, QtCore.Qt
@@ -107,6 +109,9 @@ class Window(QWidget):
         super().__init__()
         self.app = app
         self.setWindowTitle(APP_NAME)
+        if MACOS:
+            self.close_shortcut = QtGui.QShortcut(QtGui.QKeySequence.StandardKey.Close, self)
+            self.close_shortcut.activated.connect(self.close)
         self.setWindowIcon(shield_icon(COLORS[State.CONNECTED]))
         self.setMinimumSize(360, 300)
         self.resize(1080, 420)
@@ -282,12 +287,15 @@ class Window(QWidget):
             return
         e.ignore()
         self.hide()
+        if self.app.cocoa:
+            set_dock_visible(False)
 
 
 class TrayApp(QObject):
     def __init__(self, qapp: QApplication, with_tray: bool = True, listen: bool = True):
         super().__init__()
         self.qapp = qapp
+        self.cocoa = MACOS and qapp.platformName() == "cocoa"
         self.theme = ThemeFollower(qapp)
         self.importers = [b for b in BACKENDS.values() if b.import_extensions]
         self.m = Manager()
@@ -364,6 +372,8 @@ class TrayApp(QObject):
         self.show_window()
 
     def show_window(self):
+        if self.cocoa:
+            set_dock_visible(True)
         self.win.show()
         self.win.raise_()
         self.win.activateWindow()
@@ -619,6 +629,19 @@ def main():
         assert app.menu.actions()[0].text() == tr("Открыть окно VPN")
         assert app.win.table.horizontalHeaderItem(0).text() == tr("Имя")
         qapp.processEvents()
+        if app.cocoa:
+            assert dock_is_visible()
+        app.win.close()
+        qapp.processEvents()
+        assert not app.win.isVisible()
+        assert app.tray.isVisible()
+        if app.cocoa:
+            assert not dock_is_visible()
+        app.show_window()
+        qapp.processEvents()
+        if app.cocoa:
+            assert dock_is_visible()
+        app.win.close()
         app.pool.waitForDone()
         qapp.processEvents()
         print(APP_NAME)

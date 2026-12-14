@@ -3,6 +3,10 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.5.2]
+
+- Hide the macOS Dock icon when the window closes and show it when the window reopens.
+
 ## [0.5.1]
 
 - Show Erast VPN in the macOS Dock with a shield and VPN app icon.

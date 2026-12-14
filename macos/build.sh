@@ -64,7 +64,7 @@ with info.open("rb") as file:
     values = plistlib.load(file)
 values.update(CFBundleName="Erast VPN", CFBundleDisplayName="Erast VPN",
               CFBundleShortVersionString=sys.argv[3], CFBundleVersion=sys.argv[3],
-              LSMinimumSystemVersion="13.0", LSUIElement=False)
+              LSMinimumSystemVersion="13.0", LSUIElement=True)
 with info.open("wb") as file:
     plistlib.dump(values, file)
 
