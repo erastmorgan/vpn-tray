@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Native macOS Xray TUN backend. Profiles carry data only."""
 import json
+import os
 import re
 import shlex
 import socket
@@ -97,16 +98,27 @@ def parse_outbound(data):
 def privileged(action, *args):
     if not HELPER.is_file():
         raise RuntimeError(tr("Установите системный компонент из пакета Erast VPN."))
-    command = shlex.join([str(HELPER), action, *args])
-    script = (
-        "on run argv\n"
-        "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges\n"
-        "end run"
-    )
+    arguments = [str(HELPER), action, *args]
+    environment = {**os.environ, "LC_ALL": "C"}
     result = subprocess.run(
-        ["/usr/bin/osascript", "-e", script, command, "Erast VPN"],
-        text=True, capture_output=True, timeout=180,
+        ["/usr/bin/sudo", "-n", "--", *arguments], env=environment,
+        stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=180,
     )
+    denied = result.returncode and any(
+        line == "sudo: a password is required" or
+        (line.startswith("sudo: ") and ("not allowed to" in line or "not in the sudoers" in line))
+        for line in result.stderr.splitlines()
+    )
+    if denied:
+        script = (
+            "on run argv\n"
+            "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges\n"
+            "end run"
+        )
+        result = subprocess.run(
+            ["/usr/bin/osascript", "-e", script, shlex.join(arguments), "Erast VPN"],
+            text=True, capture_output=True, timeout=180,
+        )
     if result.returncode:
         if "(-128)" in result.stderr:
             raise RuntimeError(tr("Операция отменена."))
@@ -183,7 +195,7 @@ class XrayMac(Backend):
         addresses = socket.getaddrinfo(settings["address"], settings["port"], type=socket.SOCK_DGRAM)
         endpoint = next((address for address in addresses if address[0] == socket.AF_INET), addresses[0])
         settings["address"] = endpoint[4][0]
-        with tempfile.TemporaryDirectory(prefix="erast-vpn-") as directory:
+        with tempfile.TemporaryDirectory(prefix="erast-vpn-", dir="/private/tmp") as directory:
             config = Path(directory) / "client.json"
             config.write_text(json.dumps(outbound))
             privileged("connect", profile.id, str(config))

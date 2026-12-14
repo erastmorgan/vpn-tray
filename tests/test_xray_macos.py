@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 erastmorgan
 # SPDX-License-Identifier: MIT
 import json
+from subprocess import CompletedProcess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from vpntray.core import BACKENDS, Manager, ProfileStore, State, Status
-from vpntray.backends.xray_macos import XrayMac, parse_outbound
+from vpntray.backends.xray_macos import XrayMac, parse_outbound, privileged
 
 
 def fixture():
@@ -90,3 +91,31 @@ class MacProfiles(unittest.TestCase):
                     ("up", "First"), ("down", "First"), ("up", "Second"),
                     ("down", "Second"), ("up", "First"),
                 ])
+
+    def test_passwordless_operation_uses_the_installed_helper_once(self):
+        with patch("vpntray.backends.xray_macos.HELPER") as helper, \
+             patch("vpntray.backends.xray_macos.subprocess.run") as run:
+            helper.__str__.return_value = "/Library/Application Support/Erast VPN/vpn-helper"
+            run.return_value = CompletedProcess([], 0, stdout="", stderr="")
+            privileged("disconnect", "xray-macos:00000000-0000-4000-8000-000000000001")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.args[0][:3], ["/usr/bin/sudo", "-n", "--"])
+
+    def test_password_prompt_only_after_sudo_rejects_noninteractive_access(self):
+        with patch("vpntray.backends.xray_macos.HELPER"), \
+             patch("vpntray.backends.xray_macos.subprocess.run") as run:
+            run.side_effect = [
+                CompletedProcess([], 1, stdout="", stderr="sudo: a password is required"),
+                CompletedProcess([], 0, stdout="", stderr=""),
+            ]
+            privileged("disconnect", "xray-macos:00000000-0000-4000-8000-000000000001")
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0][0], "/usr/bin/osascript")
+
+    def test_helper_failure_does_not_repeat_the_operation_with_a_prompt(self):
+        with patch("vpntray.backends.xray_macos.HELPER"), \
+             patch("vpntray.backends.xray_macos.subprocess.run") as run:
+            run.return_value = CompletedProcess([], 1, stdout="", stderr="ERAST_ERROR:connection-failed")
+            with self.assertRaises(RuntimeError):
+                privileged("disconnect", "xray-macos:00000000-0000-4000-8000-000000000001")
+            self.assertEqual(run.call_count, 1)

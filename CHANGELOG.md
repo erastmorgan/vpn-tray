@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/).
 
+## [0.5.1]
+
+- Show Erast VPN in the macOS Dock with a shield and VPN app icon.
+- Let a local administrator opt in to passwordless connect and disconnect for one macOS account.
+
 ## [0.5.0]
 
 - Added the Erast VPN macOS menu bar client and VLESS / mKCP profile import.

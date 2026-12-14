@@ -10,7 +10,10 @@ Open the main window to see the profile list, rename profiles or delete a discon
 its context menu. **Add profile…** imports an Xray JSON file containing one VLESS / mKCP outbound with
 post-quantum VLESS encryption. The existing Erast profile is imported once if the previous local
 controller is present and the new profile store is empty. Administrator authentication is required to
-change the active system tunnel. Re-check the connection on another network if UDP to the VPN server
+change the active system tunnel by default. From a source checkout, a local administrator can opt in
+to passwordless operation for one account with
+`sudo /bin/bash macos/enable-passwordless.sh "$(id -un)"`. The rule is scoped to the installed
+Erast VPN helper and its connect and disconnect arguments. Re-check the connection on another network if UDP to the VPN server
 is unavailable.
 
 Linux and macOS use the same profile manager, Qt window, tray commands and color palettes.

@@ -27,7 +27,10 @@ curl -fsSL --retry 2 --max-time 120 \
   "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/$asset" -o "$work/xray.zip"
 printf '%s  %s\n' "$digest" "$work/xray.zip" | shasum -a 256 -c
 
-"$python" -m PyInstaller --noconfirm --windowed --name ErastVPN \
+QT_QPA_PLATFORM=offscreen "$python" macos/app_icon.py "$work/ErastVPN.iconset"
+iconutil -c icns "$work/ErastVPN.iconset" -o "$work/ErastVPN.icns"
+
+"$python" -m PyInstaller --noconfirm --windowed --name ErastVPN --icon "$work/ErastVPN.icns" \
   --osx-bundle-identifier net.backendgroup.xray-vpn.controller --target-arch "$arch" \
   --paths "$root" --specpath "$work" --workpath "$work/build" --distpath "$work/dist" \
   "$root/macos/app.py"
@@ -61,7 +64,7 @@ with info.open("rb") as file:
     values = plistlib.load(file)
 values.update(CFBundleName="Erast VPN", CFBundleDisplayName="Erast VPN",
               CFBundleShortVersionString=sys.argv[3], CFBundleVersion=sys.argv[3],
-              LSMinimumSystemVersion="13.0", LSUIElement=True)
+              LSMinimumSystemVersion="13.0", LSUIElement=False)
 with info.open("wb") as file:
     plistlib.dump(values, file)
 
