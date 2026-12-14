@@ -60,3 +60,33 @@ class MacProfiles(unittest.TestCase):
                     manager.remove_profile(second.id)
                 manager.remove_profile(first.id)
                 self.assertEqual([p.id for p in ProfileStore(path / "profiles.json").visible()], [second.id])
+
+    def test_timed_out_switch_stops_new_job_before_restoring_previous(self):
+        backend = XrayMac()
+        states, calls = {}, []
+
+        def connect(profile):
+            calls.append(("up", profile.name))
+            states[profile.id] = State.CONNECTING if profile.name == "Second" else State.CONNECTED
+
+        def disconnect(profile):
+            calls.append(("down", profile.name))
+            states[profile.id] = State.DISCONNECTED
+
+        with tempfile.TemporaryDirectory() as d, patch.dict(BACKENDS, {backend.key: backend}, clear=True):
+            path = Path(d)
+            with patch("vpntray.core.runtime_dir", return_value=path), \
+                 patch.object(backend, "status", side_effect=lambda p: Status(states.get(p.id, State.DISCONNECTED))), \
+                 patch.object(backend, "connect", side_effect=connect), \
+                 patch.object(backend, "disconnect", side_effect=disconnect):
+                manager = Manager(ProfileStore(path / "profiles.json"))
+                first = manager.import_profile(backend.key, "First", json.dumps(fixture()))
+                second = manager.import_profile(backend.key, "Second", json.dumps(fixture()))
+                manager.connect(first.id, remember=False)
+                with patch.object(manager, "_wait", side_effect=[True, False, True, True]):
+                    with self.assertRaises(RuntimeError):
+                        manager.connect(second.id, remember=False, log=lambda _: None)
+                self.assertEqual(calls, [
+                    ("up", "First"), ("down", "First"), ("up", "Second"),
+                    ("down", "Second"), ("up", "First"),
+                ])

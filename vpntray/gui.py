@@ -300,6 +300,7 @@ class TrayApp(QObject):
         self.win = Window(self)
         self.tray = None
         self.menu = QMenu()
+        self.menu.setToolTipsVisible(True)
         self.theme_menu = self.theme.menu(self.menu)
         self._run(self._load_profiles, self._profiles_loaded)
         self.timer = QTimer(self)

@@ -63,6 +63,8 @@ EN = {
     "Подключён": "Connected",
     "Отключение…": "Disconnecting…",
     "Ошибка": "Error",
+    "Не удалось остановить «{name}»: {detail}": "Could not stop “{name}”: {detail}",
+    "Не удалось восстановить «{name}»: {detail}": "Could not restore “{name}”: {detail}",
     "«{name}» не подключился за {seconds} с": "“{name}” did not connect within {seconds} seconds",
     "«{name}» не отключился за {seconds} с": "“{name}” did not disconnect within {seconds} seconds",
     "Системная": "System",

@@ -531,16 +531,34 @@ class Manager:
                     b.connect(p)
                     if not self._wait(pid, State.CONNECTED, timeout):
                         raise RuntimeError(tr("«{name}» не подключился за {seconds} с", name=p.name, seconds=int(timeout)))
-                except Exception:
-                    for oid in previous:
-                        log(f"возвращаю «{self.get(oid).name}»")
+                except Exception as original:
+                    failures = []
+                    try:
+                        status = b.status(p)
+                        if status.state in (State.CONNECTED, State.CONNECTING) or status.can_disconnect:
+                            b.disconnect(p)
+                            if not self._wait(pid, State.DISCONNECTED, timeout):
+                                raise RuntimeError(tr("«{name}» не отключился за {seconds} с",
+                                                      name=p.name, seconds=int(timeout)))
+                    except Exception as error:
+                        failures.append(tr("Не удалось остановить «{name}»: {detail}", name=p.name, detail=error))
+                    restored = []
+                    for old_id in previous:
+                        old = self.get(old_id)
+                        log(f"возвращаю «{old.name}»")
                         try:
-                            BACKENDS[self.get(oid).backend].connect(self.get(oid))
-                            self._wait(oid, State.CONNECTED, timeout)
-                        except Exception as e2:
-                            log(f"не удалось вернуть «{self.get(oid).name}»: {e2}")
+                            BACKENDS[old.backend].connect(old)
+                            if not self._wait(old.id, State.CONNECTED, timeout):
+                                raise RuntimeError(tr("«{name}» не подключился за {seconds} с",
+                                                      name=old.name, seconds=int(timeout)))
+                            restored.append(old.id)
+                        except Exception as error:
+                            failures.append(tr("Не удалось восстановить «{name}»: {detail}",
+                                               name=old.name, detail=error))
                     if remember and previous:
-                        self.state.update(desired=previous[0])
+                        self.state.update(desired=(restored or previous)[0])
+                    if failures:
+                        raise RuntimeError("\n".join([str(original), *failures])) from original
                     raise
             finally:
                 self._set_pending(pid, None)
