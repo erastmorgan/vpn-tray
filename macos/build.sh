@@ -79,11 +79,11 @@ PY
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 for executable in "$app/Contents/MacOS/ErastVPN" "$system/xray" "$system/tunnel-support"; do
-  /usr/bin/lipo -verify_arch "$arch" "$executable"
+  /usr/bin/lipo "$executable" -verify_arch "$arch"
 done
 if [[ "$host_arch" == "$arch" ]]; then
-  QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/ErastVPN" --self-test --language=ru
-  QT_QPA_PLATFORM=offscreen "$app/Contents/MacOS/ErastVPN" --self-test --language=en
+  QT_QPA_PLATFORM=offscreen VPN_TRAY_CONFIG_DIR="$work/smoke-config" "$app/Contents/MacOS/ErastVPN" --self-test --language=ru
+  QT_QPA_PLATFORM=offscreen VPN_TRAY_CONFIG_DIR="$work/smoke-config" "$app/Contents/MacOS/ErastVPN" --self-test --language=en
 fi
 mv "$app" "$payload/Applications/Erast VPN.app"
 pkgbuild --root "$payload" --identifier io.github.erastmorgan.vpntray \
