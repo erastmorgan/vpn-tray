@@ -1,0 +1,34 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: 2026 erastmorgan
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+base='/Library/Application Support/Erast VPN'
+vpn_pid=
+dns_pid=
+cleanup() {
+  if [[ -n "$dns_pid" ]]; then
+    kill "$dns_pid" 2>/dev/null || true
+    wait "$dns_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$vpn_pid" ]]; then
+    kill "$vpn_pid" 2>/dev/null || true
+    wait "$vpn_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+"$base/xray" run -config "$base/client.json" &
+vpn_pid=$!
+for (( attempt=0; attempt<50; attempt++ )); do
+  kill -0 "$vpn_pid"
+  if /sbin/route -n get 1.1.1.1 | /usr/bin/grep -qE 'interface: utun89$'; then
+    "$base/tunnel-support" dns "$$" &
+    dns_pid=$!
+    wait "$vpn_pid"
+    exit $?
+  fi
+  /bin/sleep .2
+done
+printf 'Xray tunnel routes did not appear\n' >&2
+exit 1

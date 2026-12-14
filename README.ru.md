@@ -1,18 +1,23 @@
 # vpn-tray
 
-**Менеджер VPN в системном трее Linux**: список VPN, подключение и отключение, статус, скорость,
+**Менеджер VPN в трее Linux и строке меню macOS**: список VPN, подключение и отключение, статус, скорость,
 трафик, протокол, IP сервера, переименование. Есть **kill switch** (интернет только через VPN)
 и **самовосстановление**. Поддерживает VPN разных типов одновременно и легко расширяется.
 
 [English version](README.md) · Лицензия: [MIT](LICENSE)
 
-* KDE Plasma 6: нативный апплет системного трея. Панель открывается рядом с иконкой, как у
-  штатного апплета «Сеть», и следует светлой/тёмной теме Plasma.
-* Другие рабочие столы: иконка в трее и окно на PyQt5 (следуют цветовой схеме KDE, если она есть).
-* Протоколы не изобретаются заново, vpn-tray управляет готовыми клиентами.
+* На Linux и macOS используются общее окно Qt, меню трея и менеджер профилей.
+  Схемы оформления — системная, светлая, тёмная и импорт из файлов KDE `.colors`.
+* В Linux по умолчанию устанавливается общий интерфейс. Для нативного апплета KDE Plasma 6
+  запустите установщик с `--plasma-applet`.
+* Для macOS предусмотрены пакеты для Apple Silicon и Intel. Откройте **Erast VPN** из «Программ»,
+  затем нажмите на щит в строке меню. **Добавить профиль…** импортирует JSON Xray с одним
+  исходящим профилем VLESS / mKCP с постквантовым шифрованием. Нажмите на профиль, чтобы
+  включить или выключить VPN. [Сборки и инструкция для macOS](macos/README.md).
 
 | Бэкенд | Типы VPN | Через что |
 |---|---|---|
+| `xray-macos` | VLESS / mKCP с постквантовым шифрованием | встроенный Xray TUN на macOS |
 | `wgquick` | AmneziaWG, WireGuard | systemd-юниты `awg-quick@IF` / `wg-quick@IF`, конфиги в `/etc/amnezia/amneziawg/`, `/etc/wireguard/` |
 | `happ` | VLESS, VMess, Trojan, Shadowsocks, mKCP… (Xray) через официальный клиент **[Happ](https://happ.su)** | официальные deeplink-команды Happ `happ://connect` / `happ://disconnect`; Happ работает в фоне, его окно скрыто |
 | `nm` | OpenVPN, WireGuard, L2TP, PPTP, OpenConnect, strongSwan… | NetworkManager (`nmcli connection up/down`) |
@@ -36,7 +41,7 @@
   потом поднять новый». Kill switch не даёт утечек в паузе около 1 с. Если новый VPN не поднялся,
   возвращается прежний.
 
-## Требования
+## Требования Linux
 
 * Linux с systemd, `nftables`, `openresolv` (`resolvconf`), `sudo`, Python ≥ 3.9.
 * Для апплета — KDE Plasma 6 (`kpackagetool6`). Для запасной иконки — любой трей с
@@ -57,7 +62,7 @@ Debian / Ubuntu:
 sudo apt install python3 python3-pyqt5 nftables openresolv wireguard-tools network-manager
 ```
 
-## Установка
+## Установка на Linux
 
 ```bash
 git clone https://github.com/erastmorgan/vpn-tray.git ~/Development/vpn-tray
@@ -78,7 +83,7 @@ make test        # необязательно: юнит-тесты
 | фоновый Happ (если Happ установлен) | `~/.config/systemd/user/vpn-tray-happ.service` |
 | правило KWin: окно Happ не забирает фокус (панель не закрывается) | `~/.config/kwinrulesrc` → `[vpn-tray-happ]` |
 | апплет Plasma 6, добавляется в трей | `~/.local/share/plasma/plasmoids/io.github.erastmorgan.vpntray` |
-| запасная иконка трея (не Plasma) | `~/.config/systemd/user/vpn-tray.service` |
+| общий интерфейс Qt в трее | `~/.config/systemd/user/vpn-tray.service` |
 
 Опция: `./install.sh --no-killswitch` ставит утилиту с выключенным kill switch.
 Код запускается прямо из склонированной папки. Не удаляй её, а после переноса снова запусти `install.sh`.

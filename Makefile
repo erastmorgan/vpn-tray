@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 erastmorgan
 # SPDX-License-Identifier: MIT
 #
-# vpn-tray is pure Python + QML: nothing to compile. "Building" means packaging.
+# Linux runs Python and QML directly. macOS ships a self-contained app bundle.
 
 VERSION := $(shell python3 -c 'import vpntray; print(vpntray.__version__)')
 NAME    := vpn-tray-$(VERSION)
 
-.PHONY: help test e2e lint install uninstall plasmoid dist clean
+.PHONY: help test e2e lint install uninstall plasmoid dist macos clean
 
 help:
 	@echo "make test       unit tests (no root, no network)"
@@ -15,7 +15,8 @@ help:
 	@echo "make install    install for the current user (asks for sudo once)"
 	@echo "make uninstall  remove everything (kill switch is turned off first)"
 	@echo "make plasmoid   build dist/$(NAME).plasmoid (KDE Plasma 6 applet package)"
-	@echo "make dist       build dist/$(NAME).tar.gz (source release)"
+	@echo "make dist       build dist/$(NAME).tar.gz (Linux package and source)"
+	@echo "make macos      build the macOS app and ZIP (requires macos/requirements-build.txt)"
 
 test:
 	python3 -m unittest discover -s tests -p 'test_*.py' -v
@@ -25,7 +26,7 @@ e2e:
 
 lint:
 	python3 -m py_compile vpntray/*.py vpntray/backends/*.py tests/*.py
-	bash -n helper/vpn-tray-helper install.sh uninstall.sh
+	for file in helper/vpn-tray-helper install.sh uninstall.sh macos/build.sh macos/privileged.sh macos/run-vpn; do bash -n "$$file" || exit; done
 	python3 -c 'import json; json.load(open("plasmoid/metadata.json"))'
 
 install:
@@ -44,6 +45,9 @@ dist:
 	mkdir -p dist
 	git archive --format=tar.gz --prefix=$(NAME)/ -o dist/$(NAME).tar.gz HEAD
 	@echo "dist/$(NAME).tar.gz"
+
+macos:
+	./macos/build.sh
 
 clean:
 	rm -rf dist

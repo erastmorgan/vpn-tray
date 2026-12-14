@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -15,7 +16,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-CONFIG_DIR = Path(os.environ.get("VPN_TRAY_CONFIG_DIR", Path.home() / ".config" / "vpn-tray"))
+from .localization import tr
+
+DEFAULT_CONFIG_DIR = (Path.home() / "Library" / "Application Support" / "Erast VPN"
+                      if sys.platform == "darwin" else Path.home() / ".config" / "vpn-tray")
+CONFIG_DIR = Path(os.environ.get("VPN_TRAY_CONFIG_DIR", DEFAULT_CONFIG_DIR))
 HELPER = os.environ.get("VPN_TRAY_HELPER", "/usr/local/libexec/vpn-tray-helper")
 
 
@@ -60,6 +65,7 @@ class Status:
     tx_rate: float = 0.0
     since: Optional[float] = None   # epoch when connection came up
     detail: str = ""
+    can_disconnect: bool = False   # process is active even when the tunnel is unhealthy
 
 
 class PrivilegeError(RuntimeError):
@@ -186,6 +192,11 @@ class Backend:
     """Base class. A backend knows how to discover, connect, disconnect and inspect one VPN technology."""
     key = "base"
     title = "base"
+    auto_discover = True
+    import_extensions = ()
+
+    def import_profile(self, name: str, data: str) -> Profile:
+        raise NotImplementedError
 
     def discover(self) -> List[Profile]:
         return []
@@ -320,7 +331,10 @@ class StateFile:
 
 
 def runtime_dir() -> Path:
-    d = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "vpn-tray"
+    if sys.platform == "darwin":
+        d = CONFIG_DIR / "runtime"
+    else:
+        d = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "vpn-tray"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -384,12 +398,34 @@ class Manager:
         found, complete = [], []
         for b in BACKENDS.values():
             try:
-                if b.available():
+                if b.auto_discover and b.available():
                     found.extend(b.discover())
                     complete.append(b.key)
             except Exception as e:  # discovery must never kill the app
                 print(f"discover {b.key}: {e}")
         self.store.merge_discovered(found, complete)
+
+    def import_profile(self, backend: str, name: str, data: str) -> Profile:
+        b = BACKENDS[backend]
+        name = name.strip()
+        if not b.import_extensions or not name:
+            raise ValueError(tr("Укажите тип и имя профиля."))
+        profile = b.import_profile(name, data)
+        with self.lock:
+            self.store.reload_if_changed()
+            self.store.profiles[profile.id] = profile
+            self.store.save()
+        return profile
+
+    def remove_profile(self, pid: str):
+        with self.lock:
+            profile = self.get(pid)
+            if BACKENDS[profile.backend].auto_discover:
+                raise ValueError(tr("Этот профиль управляется системным клиентом."))
+            if self.raw_status(pid).state != State.DISCONNECTED:
+                raise ValueError(tr("Отключите VPN перед удалением профиля."))
+            del self.store.profiles[pid]
+            self.store.save()
 
     def profiles(self) -> List[Profile]:
         self.store.reload_if_changed()
@@ -482,12 +518,15 @@ class Manager:
                 # The kill switch keeps the short gap leak-free; on failure the previous VPN returns.
                 previous = []
                 if p.full_tunnel:
-                    for o in self.profiles():
-                        if o.id != pid and o.full_tunnel and \
-                                BACKENDS[o.backend].status(o).state == State.CONNECTED:
-                            log(f"отключаю «{o.name}» (одновременно может работать только один full-tunnel VPN)")
-                            self.disconnect(o.id, timeout=timeout, remember=False)
-                            previous.append(o.id)
+                    for other in self.profiles():
+                        if other.id == pid or not other.full_tunnel:
+                            continue
+                        status = BACKENDS[other.backend].status(other)
+                        if status.state == State.CONNECTED or status.can_disconnect:
+                            log(f"отключаю «{other.name}» (одновременно может работать только один full-tunnel VPN)")
+                            self.disconnect(other.id, timeout=timeout, remember=False)
+                            if status.state == State.CONNECTED:
+                                previous.append(other.id)
                 try:
                     b.connect(p)
                     if not self._wait(pid, State.CONNECTED, timeout):

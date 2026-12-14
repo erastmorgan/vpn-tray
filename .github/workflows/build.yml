@@ -1,0 +1,68 @@
+name: Build VPN clients
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/check-build-resources.sh
+      - run: make lint test plasmoid dist
+      - run: cp dist/vpn-tray-*.tar.gz dist/Erast-VPN-Linux.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Erast-VPN-Linux
+          path: |
+            dist/Erast-VPN-Linux.tar.gz
+            dist/*.plasmoid
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install universal Python
+        run: |
+          pkg="$RUNNER_TEMP/python-universal.pkg"
+          curl -fsSL --retry 2 --max-time 120 https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg -o "$pkg"
+          pkgutil --check-signature "$pkg" | grep -F 'Developer ID Installer: Python Software Foundation'
+          sudo installer -pkg "$pkg" -target /
+          echo "PYTHON=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12" >> "$GITHUB_ENV"
+      - run: '"$PYTHON" -m pip install -r macos/requirements-build.txt'
+      - run: bash .github/check-build-resources.sh
+      - run: make lint test
+      - run: bash .github/check-build-resources.sh
+      - run: macos/build.sh
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Erast-VPN-macOS-${{ matrix.arch }}
+          path: dist/Erast-VPN-macOS-${{ matrix.arch }}.pkg
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes release/*
